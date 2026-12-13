@@ -100,6 +100,7 @@ footer {
 }
 .wordmark { position: relative; display: block; width: 100%; font-size: 0; }
 .glyph {
+  pointer-events: none;
   display: inline-block;
   vertical-align: top;
   width: 100%;
@@ -108,6 +109,55 @@ footer {
   transform: translate3d(0, 0, var(--layer-z)) rotate(0deg);
 }
 .glyph svg { width: 100%; }
+.glyph rect { pointer-events: all; cursor: default; touch-action: manipulation; }
+.phone-edit {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  touch-action: none;
+}
+.phone-edit::backdrop { background: transparent; }
+.edit-frame, .edit-frame video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+/* Sum the two fading layers without letting grey bleed through the phone. */
+.edit-frame { isolation: isolate; }
+.edit-frame img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  transform-origin: 0 0;
+  mix-blend-mode: plus-lighter;
+}
+.phone-edit button {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  width: 44px;
+  height: 44px;
+  font: 300 28px/1 sans-serif;
+  color: white;
+  mix-blend-mode: difference;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity .2s;
+}
+.phone-edit[data-ready] button { visibility: visible; opacity: .42; }
+.phone-edit[data-ready] button:is(:hover, :focus-visible) { opacity: .9; }
 .identity h1, .social-ink, .index-entry, .work-trigger, .soundtrack, .film, .thumbnail {
   transform: translate3d(0, 0, var(--layer-z));
 }

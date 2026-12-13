@@ -190,6 +190,15 @@ function App() {
     return field.current?.isSliding() ?? false
   }, [])
 
+  function pauseForEdit() {
+    const media = watching
+      ? slotRefs.find(slot => slot.layer.current?.dataset.active === 'true')?.video.current
+      : audio.current
+    if (!media || media.paused || media.ended) return
+    media.pause()
+    return () => media.play().catch(reason => console.warn('Unable to resume playback', reason))
+  }
+
   return (
     <main
       ref={shell}
@@ -219,6 +228,7 @@ function App() {
         />
       ) : (
         <Identity
+          pauseForEdit={pauseForEdit}
           onTargetChange={setMorphTarget}
           onOpenWork={handleOpenWork}
           onPreloadWork={handlePreloadWork}
