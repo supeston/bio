@@ -112,6 +112,8 @@ function compile(gl: WebGL2RenderingContext) {
   return {
     program, texIn, targets, cover, texOut,
     size: uniform('uSize'),
+    viewScale: uniform('uViewScale'),
+    entrance: uniform('uEntrance'),
     time: uniform('uTime'),
     coverPhase: uniform('uCoverPhase'),
     radius: uniform('uRadius'),
@@ -125,8 +127,7 @@ function compile(gl: WebGL2RenderingContext) {
     print: uniform('uPrint'),
     slideOut: uniform('uSlideOut'),
     slideIn: uniform('uSlideIn'),
-    slideVel: uniform('uSlideVel'),
-    slideMix: uniform('uSlideMix'),
+    sliding: uniform('uSliding'),
     film: uniform('uFilm'),
     bend: uniform('uBend'),
   }
@@ -144,6 +145,11 @@ export function startField(
   let shader = compile(gl)
   if (!shader) return
 
+  const field = canvas.parentElement!
+  const shell = field.parentElement!
+  const portrait = matchMedia('(max-aspect-ratio: 1/1)')
+  let entranceStart: number | null = null
+  let unfold = running ? 0 : 1
   let activeSlot: 0 | 1 = 0
   let outgoingSlot: 0 | 1 = 1
   const score = createScore(track, () => projection.slots[activeSlot].video)
@@ -165,13 +171,12 @@ export function startField(
   const decodedImages = new Map<string, HTMLImageElement>()
   const loadingImages = new Map<string, Promise<HTMLImageElement | null>>()
 
-  // Current & target print bounds in normalized canvas space [cx, cy, w, h].
+  // Current & target print bounds in the square artwork's space [cx, cy, w, h].
   const currentPrint = new Float32Array([0, 0, 0.5, 0.5])
   const targetPrint = new Float32Array([0, 0, 0.5, 0.5])
   let printReady = false
-  let canvasRectW = 1, canvasRectH = 1
-  let stageRectW = 1, stageRectH = 1
-  let stageCenterX = 0, stageCenterY = 0
+  let fieldSize = 1
+  let travelPx = 0
 
   // Synchronized directional Tape clip-switch state (DOM + WebGL lockstep).
   let slideActive = false
@@ -184,8 +189,6 @@ export function startField(
   let curInOffset = 0, curInScale = 1
   const slideOutRect = new Float32Array(4)
   const slideInRect = new Float32Array(4)
-  const slideVel = new Float32Array(4)
-  let slideMix = 0
   let settledReveal = -1
   let settledSlot = -1
 
@@ -241,16 +244,18 @@ export function startField(
   }
 
   function measureElement(el: HTMLElement, snap: boolean) {
-    const bounds = canvas.getBoundingClientRect()
+    const bounds = field.getBoundingClientRect()
     const print = el.getBoundingClientRect()
     if (bounds.width <= 0 || bounds.height <= 0 || print.width <= 0 || print.height <= 0) return
-    canvasRectW = bounds.width
-    canvasRectH = bounds.height
+    fieldSize = bounds.width
     if (el === projection.stage) {
-      stageRectW = print.width
-      stageRectH = print.height
-      stageCenterX = print.left + print.width / 2
-      stageCenterY = print.top + print.height / 2
+      // The 100dvh shell clips both layers. innerHeight can include browser chrome.
+      const viewport = shell.getBoundingClientRect()
+      const cx = print.left + print.width / 2
+      const cy = print.top + print.height / 2
+      travelPx = portrait.matches
+        ? Math.max(cx - viewport.left, viewport.right - cx) + print.width * .54
+        : Math.max(cy - viewport.top, viewport.bottom - cy) + print.height * .54
     }
     targetPrint[0] = (print.left + print.width / 2 - bounds.left) / bounds.width - .5
     targetPrint[1] = .5 - (print.top + print.height / 2 - bounds.top) / bounds.height
@@ -338,25 +343,6 @@ export function startField(
     return u * u * (3 - 2 * u)
   }
 
-  function evalSlide(u: number): [number, number] {
-    const t = Math.min(1, Math.max(0, u))
-    const e = Math.exp(-SLIDE_K * t)
-    const progress = (1 - (1 + SLIDE_K * t) * e) / SLIDE_NORM
-    const rawVel = (SLIDE_K * SLIDE_K * t * e) / SLIDE_NORM
-    const tail = t < .88 ? 1 : smooth((1 - t) / .12)
-    return [progress, rawVel * tail]
-  }
-
-  function getSlideAxis() {
-    const portrait = matchMedia('(max-aspect-ratio: 1/1)').matches
-    if (portrait) {
-      const travelPx = Math.max(stageCenterX, innerWidth - stageCenterX) + stageRectW * .54
-      return { portrait: true, travelPx, minScale: .85 }
-    }
-    const travelPx = Math.max(stageCenterY, innerHeight - stageCenterY) + stageRectH * .54
-    return { portrait: false, travelPx, minScale: .88 }
-  }
-
   function resetSlotLayers(activeOpacity: number) {
     const activeLayer = projection.slots[activeSlot].layer
     const otherLayer = projection.slots[outgoingSlot].layer
@@ -368,52 +354,31 @@ export function startField(
     settledSlot = activeSlot
   }
 
+  function placeSlot(slot: 0 | 1, rect: Float32Array, offset: number, scale: number, opacity: number) {
+    const distance = offset * travelPx
+    const tx = portrait.matches ? distance : 0
+    const ty = portrait.matches ? 0 : distance
+    const layer = projection.slots[slot].layer
+    layer.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`
+    layer.style.opacity = String(opacity)
+
+    // Use the same transform about the measured stage center, without print easing.
+    rect[0] = targetPrint[0]! + tx / fieldSize
+    rect[1] = targetPrint[1]! - ty / fieldSize
+    rect[2] = targetPrint[2]! * scale
+    rect[3] = targetPrint[3]! * scale
+  }
+
   function applySlideFrame(u: number, reveal: number) {
-    const { portrait, travelPx } = getSlideAxis()
-    const [p, pDot] = evalSlide(u)
+    const t = SLIDE_K * u
+    const p = (1 - (1 + t) * Math.exp(-t)) / SLIDE_NORM
     curOutOffset = outStartOffset + (outEndOffset - outStartOffset) * p
     curOutScale = outStartScale + (outEndScale - outStartScale) * p
     curInOffset = inStartOffset + (inEndOffset - inStartOffset) * p
     curInScale = inStartScale + (inEndScale - inStartScale) * p
 
-    const outTx = portrait ? curOutOffset * travelPx : 0
-    const outTy = portrait ? 0 : curOutOffset * travelPx
-    const inTx = portrait ? curInOffset * travelPx : 0
-    const inTy = portrait ? 0 : curInOffset * travelPx
-
-    const outLayer = projection.slots[outgoingSlot].layer
-    const inLayer = projection.slots[activeSlot].layer
-    outLayer.style.transform = `translate3d(${outTx.toFixed(2)}px, ${outTy.toFixed(2)}px, 0) scale(${curOutScale.toFixed(4)})`
-    inLayer.style.transform = `translate3d(${inTx.toFixed(2)}px, ${inTy.toFixed(2)}px, 0) scale(${curInScale.toFixed(4)})`
-    outLayer.style.opacity = String(reveal * (1 - .16 * p))
-    inLayer.style.opacity = String(reveal * (.84 + .16 * p))
-
-    slideOutRect[0] = currentPrint[0]! + outTx / canvasRectW
-    slideOutRect[1] = currentPrint[1]! - outTy / canvasRectH
-    slideOutRect[2] = currentPrint[2]! * curOutScale
-    slideOutRect[3] = currentPrint[3]! * curOutScale
-
-    slideInRect[0] = currentPrint[0]! + inTx / canvasRectW
-    slideInRect[1] = currentPrint[1]! - inTy / canvasRectH
-    slideInRect[2] = currentPrint[2]! * curInScale
-    slideInRect[3] = currentPrint[3]! * curInScale
-
-    const outDelta = outEndOffset - outStartOffset
-    const inDelta = inEndOffset - inStartOffset
-    const clampVel = (v: number) => Math.max(-2.4, Math.min(2.4, v))
-    if (portrait) {
-      const scaleNorm = travelPx / canvasRectW
-      slideVel[0] = clampVel(outDelta * scaleNorm * pDot)
-      slideVel[1] = 0
-      slideVel[2] = clampVel(inDelta * scaleNorm * pDot)
-      slideVel[3] = 0
-    } else {
-      const scaleNorm = travelPx / canvasRectH
-      slideVel[0] = 0
-      slideVel[1] = clampVel(-outDelta * scaleNorm * pDot)
-      slideVel[2] = 0
-      slideVel[3] = clampVel(-inDelta * scaleNorm * pDot)
-    }
+    placeSlot(outgoingSlot, slideOutRect, curOutOffset, curOutScale, reveal * (1 - .16 * p))
+    placeSlot(activeSlot, slideInRect, curInOffset, curInScale, reveal * (.84 + .16 * p))
     settledReveal = -1
   }
 
@@ -498,12 +463,9 @@ export function startField(
         applySlideFrame(u, reveal)
         if (u >= 1) {
           slideActive = false
-          slideMix = 0
-          slideVel.fill(0)
           resetSlotLayers(reveal)
         }
       } else {
-        slideMix = 0
         if (settledReveal !== reveal || settledSlot !== activeSlot) {
           resetSlotLayers(reveal)
         }
@@ -545,24 +507,32 @@ export function startField(
   function resize() {
     if (!shader || !gl) return
     const count = counts[level]!
-    const ratio = Math.min(2, Math.max(1.45, devicePixelRatio)) * Math.pow(.9, level)
-    const size = Math.min(Math.round(canvas.clientWidth * ratio), 2048)
-    canvas.width = canvas.height = size
-    gl.viewport(0, 0, size, size)
+    const bounds = canvas.getBoundingClientRect()
+    if (!bounds.width || !bounds.height) return
+    const ratio = Math.min(
+      Math.min(2, Math.max(1.45, devicePixelRatio)) * Math.pow(.9, level),
+      2048 / Math.max(bounds.width, bounds.height),
+    )
+    const width = Math.round(bounds.width * ratio)
+    const height = Math.round(bounds.height * ratio)
+    if (canvas.width !== width) canvas.width = width
+    if (canvas.height !== height) canvas.height = height
+    gl.viewport(0, 0, width, height)
     measureElement(!watching && (desiredWork || displayedWork) ? workPrint : projection.stage, true)
     if (slideActive) applySlideFrame(Math.min(1, slideElapsed / SLIDE_DURATION), smooth((film - .53) / .47))
-    const portrait = matchMedia('(max-aspect-ratio: 1/1)').matches
-    const span = Math.min(.6, (portrait ? .83 : .405) * innerWidth / canvas.clientWidth)
-    const offset = ((portrait ? .5 : .735) * innerWidth - canvas.getBoundingClientRect().left) / canvas.clientWidth - .5
-    gl.uniform3f(shader.stage, offset, portrait ? -.012 : .025, span)
-    gl.uniform1f(shader.size, size)
+    const span = Math.min(.6, (portrait.matches ? .83 : .405) * innerWidth / fieldSize)
+    const offset = ((portrait.matches ? .5 : .735) * innerWidth - field.getBoundingClientRect().left) / fieldSize - .5
+    gl.uniform3f(shader.stage, offset, portrait.matches ? -.012 : .025, span)
+    gl.uniform2f(shader.viewScale, fieldSize / bounds.width, fieldSize / bounds.height)
+    gl.uniform1f(shader.size, fieldSize * ratio)
     gl.uniform1f(shader.radius, Math.sqrt(counts[0] / count))
     draw()
   }
 
   function draw() {
-    if (!gl || !shader) return
+    if (!gl || !shader || !printReady || (!unfold && entranceStart === null)) return
     gl.clear(gl.COLOR_BUFFER_BIT)
+    gl.uniform2f(shader.entrance, unfold, 35 / fieldSize)
     gl.uniform1f(shader.time, time)
     gl.uniform1f(shader.coverPhase, coverPhase)
     gl.uniform1f(shader.pulse, beatEnvelope)
@@ -572,16 +542,23 @@ export function startField(
     gl.uniform4fv(shader.print, currentPrint)
     gl.uniform4fv(shader.slideOut, slideOutRect)
     gl.uniform4fv(shader.slideIn, slideInRect)
-    gl.uniform4fv(shader.slideVel, slideVel)
-    gl.uniform1f(shader.slideMix, slideMix)
+    gl.uniform1i(shader.sliding, Number(slideActive))
     gl.uniform4f(shader.film, film, workTone, exchange, score.filmLevel)
     gl.uniform2f(shader.bend, bend, bendPhase)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)
     gl.uniform3f(shader.touch, x, y, pressure)
-    gl.drawArrays(gl.POINTS, 0, counts[level]!)
+    // Grow the particle budget with the exposed area instead of drawing the
+    // entire ribbon into a 35px droplet on the first frame.
+    const count = counts[level]!
+    gl.drawArrays(gl.POINTS, 0, Math.round(6000 + (count - 6000) * unfold * unfold))
   }
 
   function tick(now: number) {
+    if (entranceStart !== null) {
+      const t = Math.min(1, (now - entranceStart) / 1050)
+      unfold = 1 - (1 - t) ** 2 * (1 + .6 * t)
+      if (t === 1) entranceStart = null
+    }
     const elapsed = last ? now - last : 16.67
     last = now
     const dt = Math.min(elapsed * .001, .05)
@@ -624,12 +601,12 @@ export function startField(
   function sync() {
     cancelAnimationFrame(frame)
     last = samples = sampleTime = 0
-    if (running && !document.hidden && shader) frame = requestAnimationFrame(tick)
+    if (running && !document.hidden && shader && (unfold || entranceStart !== null)) frame = requestAnimationFrame(tick)
   }
 
   function move(event: PointerEvent) {
     if (!running) return
-    const rect = canvas.getBoundingClientRect()
+    const rect = field.getBoundingClientRect()
     const px = (event.clientX - rect.left) / rect.width - .5
     const py = .5 - (event.clientY - rect.top) / rect.height
     if (inside) speed = Math.min(1, speed + Math.hypot(px - targetX, py - targetY) * 2)
@@ -669,8 +646,10 @@ export function startField(
 
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
+  observer.observe(shell)
   observer.observe(projection.stage)
   window.addEventListener('resize', resize, options)
+  window.visualViewport?.addEventListener('resize', resize, options)
   function bindSurface(surface: HTMLElement) {
     surface.addEventListener('pointermove', move, options)
     surface.addEventListener('pointerdown', event => {
@@ -685,7 +664,7 @@ export function startField(
     }, options)
     surface.addEventListener('pointerleave', () => { inside = pressed = false }, options)
   }
-  bindSurface(canvas)
+  bindSurface(field)
   bindSurface(projection.stage)
   document.addEventListener('visibilitychange', sync, options)
   canvas.addEventListener('webglcontextlost', event => {
@@ -695,14 +674,12 @@ export function startField(
     inVideoReady = false
     hasBaseTexture = false
     slideActive = false
-    slideMix = 0
-    slideVel.fill(0)
     lastVideoTime = -1
     film = 0
     exchange = 1
     resetSlotLayers(0)
     workPrint.style.opacity = '0'
-    canvas.classList.add('lost')
+    field.classList.add('lost')
     sync()
   }, options)
   canvas.addEventListener('webglcontextrestored', () => {
@@ -727,13 +704,24 @@ export function startField(
         }
         dirty = true
       }
-      canvas.classList.remove('lost')
+      field.classList.remove('lost')
       resize()
       sync()
     }
   }, options)
   sync()
   return {
+    startEntrance(now: number) {
+      entranceStart = now
+      resize()
+      sync()
+    },
+    finishEntrance() {
+      if (unfold === 1) return
+      entranceStart = null
+      unfold = 1
+      sync()
+    },
     morph(target: MorphTarget) {
       manualTarget = target
       staticMorph()
@@ -777,8 +765,6 @@ export function startField(
         bend = 0
         bendPhase = 0
         slideActive = false
-        slideMix = 0
-        slideVel.fill(0)
         workPrint.style.opacity = '0'
         measureElement(projection.stage, !fromWork)
         const active = projection.slots[activeSlot]
@@ -805,8 +791,6 @@ export function startField(
       } else {
         if (slideActive) film = Math.min(film, .52)
         slideActive = false
-        slideMix = 0
-        slideVel.fill(0)
         if (!running) {
           film = 0
           hasBaseTexture = false
@@ -836,7 +820,7 @@ export function startField(
         swapFilmTextures()
       }
 
-      const { minScale } = getSlideAxis()
+      const minScale = portrait.matches ? .85 : .88
       const wasSliding = slideActive
       const prevInOffset = wasSliding ? curInOffset : 0
       const prevInScale = wasSliding ? curInScale : 1
@@ -866,8 +850,6 @@ export function startField(
 
       if (!running) {
         slideActive = false
-        slideMix = 0
-        slideVel.fill(0)
         resetSlotLayers(1)
         return
       }
@@ -888,7 +870,6 @@ export function startField(
 
       slideActive = true
       slideElapsed = 0
-      slideMix = 1
       applySlideFrame(0, smooth((film - .53) / .47))
       watchActiveVideoFrame()
     },
@@ -899,8 +880,6 @@ export function startField(
         beatEnvelope = 0
         film = 0
         slideActive = false
-        slideMix = 0
-        slideVel.fill(0)
         cancelVideoFrame()
         updateMorph(1)
         displayedWork = null

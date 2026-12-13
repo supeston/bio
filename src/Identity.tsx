@@ -59,13 +59,15 @@ export function Identity({
               onFocus={() => onTargetChange(target)}
               onBlur={() => onTargetChange('none')}
             >
-              <svg className="service" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={icon.path} />
-              </svg>
-              {name}
-              <svg className="arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
-                <path d="M2 14 14 2M3 2h11v11" />
-              </svg>
+              <span className="social-ink">
+                <svg className="service" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d={icon.path} />
+                </svg>
+                {name}
+                <svg className="arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
+                  <path d="M2 14 14 2M3 2h11v11" />
+                </svg>
+              </span>
             </a>
           )
         })}

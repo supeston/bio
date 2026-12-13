@@ -12,6 +12,58 @@ const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 const base = import.meta.env.BASE_URL
 const asset = (path: string) => `${base}${path}`
 
+function preventShortcut(event: KeyboardEvent) {
+  const { code, ctrlKey, metaKey, shiftKey, altKey } = event
+  const key = (code.startsWith('Key') ? code.slice(3) : event.key).toLowerCase()
+  const inspect = /^[ijcшос]$/.test(key)
+  const source = key === 'u' || key === 'г'
+  const save = key === 's' || key === 'ы'
+  if (
+    code === 'F12' || key === 'f12' ||
+    (ctrlKey && !altKey && (shiftKey ? inspect : source || save)) ||
+    (metaKey && !shiftKey && (altKey ? inspect || source : save))
+  ) event.preventDefault()
+}
+
+function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof startField>) {
+  const events = new AbortController()
+  const { signal } = events
+  let frame = 0
+  function finish() {
+    if (signal.aborted) return
+    events.abort()
+    cancelAnimationFrame(frame)
+    shell.dataset.entrance = 'done'
+    scene?.finishEntrance()
+  }
+
+  if (reduced.matches) {
+    finish()
+    return finish
+  }
+  shell.addEventListener('pointerdown', finish, { signal, capture: true })
+  shell.addEventListener('focusin', finish, { signal })
+  shell.addEventListener('pointerover', event => {
+    if (event.pointerType !== 'touch' && event.target instanceof Element &&
+        event.target.closest('a, button, .soundtrack')) finish()
+  }, { signal })
+  shell.addEventListener('animationend', event => {
+    if (event.target instanceof Element && event.target.matches('.film')) finish()
+  }, { signal })
+
+  void Promise.allSettled([
+    document.fonts.load('650 16px Manrope'),
+    document.fonts.load('400 12px "IBM Plex Mono"'),
+  ]).then(() => document.fonts.ready).then(() => {
+    if (signal.aborted) return
+    frame = requestAnimationFrame(now => {
+      shell.dataset.entrance = 'running'
+      scene?.startEntrance(now)
+    })
+  })
+  return finish
+}
+
 function toPreviewSpec(project: WorkProject): WorkPreviewSpec {
   return {
     url: asset(project.preview),
@@ -24,6 +76,7 @@ function toPreviewSpec(project: WorkProject): WorkPreviewSpec {
 }
 
 function App() {
+  const shell = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const audio = useRef<HTMLAudioElement>(null)
   const projectionStage = useRef<HTMLDivElement>(null)
@@ -53,8 +106,13 @@ function App() {
   const [motion, setMotion] = useState(!reduced.matches)
 
   useEffect(() => {
-    const sync = () => setMotion(!reduced.matches)
-    reduced.addEventListener('change', sync)
+    const events = new AbortController()
+    const { signal } = events
+    const prevent = (event: Event) => event.preventDefault()
+    for (const type of ['selectstart', 'dragstart', 'copy', 'cut', 'contextmenu']) {
+      document.addEventListener(type, prevent, { signal })
+    }
+    document.addEventListener('keydown', preventShortcut, { signal })
     const scene = startField(
       canvas.current!,
       audio.current!,
@@ -70,9 +128,15 @@ function App() {
     )
     field.current = scene
     setSupported(!!scene)
+    const finishEntrance = prepareEntrance(shell.current!, scene)
+    reduced.addEventListener('change', () => {
+      finishEntrance()
+      setMotion(!reduced.matches)
+    }, { signal })
     return () => {
       window.clearTimeout(releaseTimer.current)
-      reduced.removeEventListener('change', sync)
+      events.abort()
+      finishEntrance()
       scene?.dispose()
     }
   }, [])
@@ -166,12 +230,15 @@ function App() {
 
   return (
     <main
-      className="relative isolate overflow-hidden"
+      ref={shell}
+      className="relative isolate"
       data-film={watching}
       data-work={workOpen}
       data-preview={Boolean(workOpen && activeWork)}
     >
-      <canvas className={supported ? 'field' : 'field lost'} ref={canvas} aria-hidden="true" />
+      <div className={supported ? 'field' : 'field lost'} aria-hidden="true">
+        <canvas ref={canvas} />
+      </div>
       <div className="field still" aria-hidden="true" />
       <img
         ref={workPrint}

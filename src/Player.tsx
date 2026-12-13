@@ -483,10 +483,6 @@ export function Player({
   }, [audio, slotRefs, onFilmChange])
 
   const toggle = useCallback(() => {
-    if (swiped.current) {
-      swiped.current = false
-      return
-    }
     const film = getActiveVideo()
     if (!film) return
     if (film.paused) playFilm(film)
@@ -530,6 +526,39 @@ export function Player({
   }, [watching, multiple, leave, toggle, stepFilm])
 
   useEffect(() => {
+    // Chromium can consume the first click after a fast swipe even though
+    // both pointer events reach the control. Handle just that tap on release.
+    const shell = stageRef.current?.parentElement
+    if (!shell || !multiple) return
+    const events = new AbortController()
+    const options = { capture: true, signal: events.signal }
+    let tap: PointerEvent | null = null
+    let activated: HTMLElement | null = null
+    shell.addEventListener('pointerdown', event => {
+      activated = null
+      tap = swiped.current && watchingRef.current && event.isPrimary && event.pointerType === 'touch'
+        ? event : null
+      swiped.current = false
+    }, options)
+    shell.addEventListener('pointerup', event => {
+      const start = tap
+      tap = null
+      if (!start || start.pointerId !== event.pointerId || !(start.target instanceof Element)) return
+      if (event.timeStamp - start.timeStamp > 500) return
+      if (Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 8) return
+      activated = start.target.closest<HTMLElement>('button, a, .projection-stage')
+      activated?.click()
+    }, options)
+    shell.addEventListener('click', event => {
+      if (event.detail && event.target instanceof Node && activated?.contains(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+    }, options)
+    return () => events.abort()
+  }, [stageRef, multiple])
+
+  useEffect(() => {
     return () => {
       if (audio.current) cancelFade(audio.current)
       for (const idx of [0, 1] as const) {
@@ -545,9 +574,8 @@ export function Player({
         ref={stageRef}
         className="projection-stage"
         aria-hidden={!watching}
-        onClick={toggle}
+        onClick={() => { if (!swiped.current) toggle() }}
         onPointerDown={e => {
-          swiped.current = false
           if (e.pointerType === 'touch' && multiple) {
             swipeStart.current = { x: e.clientX, y: e.clientY }
           }

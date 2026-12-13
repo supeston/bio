@@ -4,6 +4,8 @@ precision highp float;
 uniform float uTime;
 uniform float uCoverPhase;
 uniform float uSize;
+uniform vec2 uViewScale;
+uniform vec2 uEntrance;
 uniform float uRadius;
 uniform vec4 uBands;
 uniform float uPulse;
@@ -19,8 +21,7 @@ uniform vec2 uBend;
 uniform vec4 uPrint;
 uniform vec4 uSlideOut;
 uniform vec4 uSlideIn;
-uniform vec4 uSlideVel;
-uniform float uSlideMix;
+uniform bool uSliding;
 uniform vec3 uTilt;
 uniform vec3 uTouch;
 out vec4 vInk;
@@ -86,6 +87,15 @@ void freeFlow(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
   // Thin out only the outer spray to leave space for the controls.
   float fade = smoothstep(.315,.42,abs(pos.y)) + smoothstep(.33,.43,-pos.x);
   paint = vec4(vec3(ink), opacity * max(0.,1.-fade) * (1.-smoothstep(.4,.495,abs(pos.x))));
+
+  if (uEntrance.x < 1.) {
+    float open = uEntrance.x;
+    float angle = tau*k.y;
+    float radius = sqrt(k.z)*uEntrance.y*(1.+.09*sin(3.*angle)+.06*cos(5.*angle));
+    vec2 drop = uPrint.xy + radius*vec2(cos(angle),sin(angle));
+    pos.xy = mix(drop,turn((1.-open)*(1.1+.6*r.z))*pos.xy,open);
+    size *= mix(.58,1.,open);
+  }
 }
 
 // A progressive low-discrepancy sequence keeps the print evenly dusted at
@@ -254,10 +264,8 @@ void expose(inout vec3 pos, inout vec4 paint, inout float size, uint id, vec2 uv
 
   // Tape mode: single living frame halo at rest, or dual outgoing/incoming
   // clips flying in lockstep with their colored particle fringes during switch.
-  bool sliding = uSlideMix > .5;
-  bool incoming = !sliding || ((id & 1u) != 0u);
-  vec4 rect = sliding ? (incoming ? uSlideIn : uSlideOut) : uPrint;
-  vec2 vel = sliding ? (incoming ? uSlideVel.zw : uSlideVel.xy) : vec2(0.);
+  bool incoming = !uSliding || ((id & 1u) != 0u);
+  vec4 rect = uSliding ? (incoming ? uSlideIn : uSlideOut) : uPrint;
   vec3 rgb = incoming ? textureLod(uTexIn,uv,0.).rgb : textureLod(uTexOut,uv,0.).rgb;
 
   vec2 p = local*rect.zw;
@@ -265,25 +273,25 @@ void expose(inout vec3 pos, inout vec4 paint, inout float size, uint id, vec2 uv
   float edge = min(margin.x,margin.y);
   float fray = 1.-smoothstep(-.008,.079,edge+.014*wind);
   float loose = fray*fray*(.2+.8*k.y*k.y);
-  vec2 move = (grain+vec2(.62*wind,0.))*loose;
-  float speed = length(vel);
   float scale = rect.w / max(uPrint.w,.0001);
-
-  p += move*(.012+.065*k.x*k.x+.023*level)*scale;
-  if (speed > .0001) {
-    float inertia = (.012*fray + .046*loose)*(.45+.55*k.x);
-    vec2 perp = vec2(-vel.y,vel.x);
-    p -= vel*inertia;
-    p += perp*(loose*.014*sin(r.z*tau+uTime*3.+uv.y*9.)*min(speed,1.5));
+  if (uSliding) {
+    // Keep the fringe in local frame space. A screen-space velocity offset
+    // would pull even the innermost grains away from the leading edge.
+    float spread = (.021+.092*k.x*k.x+.032*level)*rect.w;
+    p += grain*loose*spread;
+    arrive = 1.;
+    flight = 0.;
+  } else {
+    p += (grain+vec2(.62*wind,0.))*loose*(.012+.065*k.x*k.x+.023*level);
   }
 
   float veil = flight;
-  float fringeAlpha = (.51 + .14*min(1.,speed*.65))*fray;
+  float fringeAlpha = (uSliding ? .6 : .51)*fray;
   float opacity = mix(fringeAlpha,.92,smoothstep(.0,.58,veil));
   // Preserve optical ink mass across the 50/50 outgoing/incoming split.
-  float densityAlpha = sliding ? 1.32 : 1.;
-  float densitySize = sliding ? 1.20 : 1.;
-  float depthFade = sliding ? (.76 + .24*clamp((scale-.85)/.15,0.,1.)) : 1.;
+  float densityAlpha = uSliding ? 1.32 : 1.;
+  float densitySize = uSliding ? 1.20 : 1.;
+  float depthFade = uSliding ? (.76 + .24*clamp((scale-.85)/.15,0.,1.)) : 1.;
 
   pos.xy = mix(pos.xy,rect.xy+p,arrive);
   pos.xy += flight*vec2(.067*cos(5.*r.y+2.*k.w),.072*sin(5.*r.x+uTime));
@@ -301,8 +309,10 @@ void main() {
   float size = 0.;
   if (uFilm.x < 1.) sculpture(pos,paint,size,uv,r,k);
   if (uFilm.x > .0) expose(pos,paint,size,id,uv,r,k);
-  float edgeStart = (uFilm.x > .0 && uFilm.y < .5) ? .475 : .46;
-  paint.a *= 1.-smoothstep(edgeStart,.499,max(abs(pos.x),abs(pos.y)));
+  if (!uSliding) {
+    float edgeStart = (uFilm.x > .0 && uFilm.y < .5) ? .475 : .46;
+    paint.a *= 1.-smoothstep(edgeStart,.499,max(abs(pos.x),abs(pos.y)));
+  }
   if (uFilm.x > .0 && uFilm.y < .5 && paint.a <= .0001) {
     gl_PointSize = 0.;
     gl_Position = vec4(2.,2.,0.,1.);
@@ -310,6 +320,6 @@ void main() {
     return;
   }
   gl_PointSize = clamp(size*uSize*uRadius,1.,14.);
-  gl_Position = vec4(2.*pos.xy,0.,1.);
+  gl_Position = vec4(2.*pos.xy*uViewScale,0.,1.);
   vInk = paint;
 }
