@@ -4,6 +4,7 @@ const media = import.meta.env.BASE_URL + 'media/'
 const revealEnd = .25
 const handoff = 1.05
 const crossfade = .09
+const finale = 14.3
 // Half-coverage edges, including the buttons. Frames 63 and 75 are stationary.
 const frame = { width: 1920, height: 1440 }
 const target = { x: 44, y: 40, width: 876, height: 1366 }
@@ -52,6 +53,7 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
   const taps = useRef<number[]>([])
   const dialog = useRef<HTMLDialogElement>(null)
   const video = useRef<HTMLVideoElement>(null)
+  const ambient = useRef<HTMLCanvasElement>(null)
   const phone = useRef<HTMLImageElement>(null)
   const backdrop = useRef(203)
   const dismiss = useRef<() => void>(undefined)
@@ -68,6 +70,8 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
 
     const glyph = event.currentTarget
     const film = video.current!
+    const canvas = ambient.current!
+    const ctx = canvas.getContext('2d', { alpha: false })
     const image = phone.current!
     const resume = pauseMedia()
     film.muted = false
@@ -81,11 +85,12 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
     resize.observe(glyph)
     let raf = 0
     let lastTime = -1
+    let lastSample = -1
 
-    function draw() {
+    function draw(now: number) {
       const t = film.currentTime
-      raf = requestAnimationFrame(draw)
-      if (t === lastTime) return
+      if (!film.paused && !film.ended) raf = requestAnimationFrame(draw)
+      if (t === lastTime && (t < finale || lastSample >= 0)) return
       const grey = backdrop.current
       if (lastTime < handoff + crossfade || t < handoff + crossfade) {
         const reveal = ease(t / revealEnd)
@@ -99,17 +104,39 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
         panel.style.backgroundColor = `rgb(${grey} ${grey} ${grey} / ${ease(t / handoff)})`
       }
       if ((t >= 1.5) !== (lastTime >= 1.5)) panel.toggleAttribute('data-ready', t >= 1.5)
-      if (t >= 14.5 && lastTime < 14.8) {
-        const shade = Math.round(grey * (1 - ease((t - 14.5) / .3)))
-        panel.style.backgroundColor = `rgb(${shade} ${shade} ${shade})`
+      if (t >= finale && !film.seeking && film.readyState >= 2) {
+        if (lastSample < 0 || now - lastSample >= 1000 / 30 - 1) {
+          ctx?.drawImage(film, 0, 0, canvas.width, canvas.height)
+          lastSample = now
+        }
+        if (!panel.hasAttribute('data-finale')) {
+          panel.style.backgroundColor = '#08080a'
+          panel.setAttribute('data-finale', '')
+        }
+      } else if (t < finale && panel.hasAttribute('data-finale')) {
+        panel.removeAttribute('data-finale')
+        if (t >= handoff + crossfade) panel.style.backgroundColor = `rgb(${grey} ${grey} ${grey})`
       }
       lastTime = t
+    }
+
+    function stop() {
+      cancelAnimationFrame(raf)
+    }
+
+    function refresh() {
+      stop()
+      lastSample = -1
+      draw(performance.now())
     }
 
     function close() {
       if (dismiss.current !== close) return
       dismiss.current = undefined
-      cancelAnimationFrame(raf)
+      stop()
+      film.removeEventListener('pause', stop)
+      film.removeEventListener('play', refresh)
+      film.removeEventListener('seeked', refresh)
       resize.disconnect()
       film.pause()
       resume?.()
@@ -120,12 +147,16 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
       fade.onfinish = () => {
         panel.close()
         panel.removeAttribute('data-ready')
+        panel.removeAttribute('data-finale')
         film.currentTime = 0
       }
     }
 
     dismiss.current = close
-    draw()
+    film.addEventListener('pause', stop)
+    film.addEventListener('play', refresh)
+    film.addEventListener('seeked', refresh)
+    refresh()
     playback.catch(reason => {
       if (reason.name !== 'AbortError') console.warn('Unable to play 1213', reason)
       close()
@@ -145,6 +176,7 @@ export function usePhoneEdit(pauseMedia: () => (() => void) | undefined) {
       }}
     >
       <div className="edit-frame">
+        <canvas ref={ambient} width="48" height="36" aria-hidden="true" />
         <video
           ref={video}
           src={media + '1213.mp4'}

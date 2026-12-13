@@ -20,9 +20,8 @@ uniform vec4 uMorph;
 uniform vec4 uFilm;
 uniform vec2 uBend;
 uniform vec4 uPrint;
-uniform vec4 uSlideOut;
-uniform vec4 uSlideIn;
-uniform bool uSliding;
+uniform sampler2D uPoster;
+uniform vec4 uTape; // translation, scale and local animation time
 uniform vec3 uTilt;
 uniform vec3 uTouch;
 out vec4 vInk;
@@ -241,15 +240,16 @@ vec2 bend(vec2 p, float phase, vec4 k) {
   return offset;
 }
 
-void expose(inout vec3 pos, inout vec4 paint, inout float size, uint id, vec2 uv, vec4 r, vec4 k) {
+void expose(inout vec3 pos, inout vec4 paint, inout float size, vec2 uv, vec4 r, vec4 k) {
   float work = uFilm.y;
   float level = uFilm.w;
   float delay = .17*k.z+.1*uv.y;
   float arrive = smoothstep(delay,delay+.73,uFilm.x);
   float flight = sin(3.14159*arrive);
   vec2 local = (uv-.5)*vec2(1.,-1.);
-  float wind = sin(uv.y*13.+uTime*.78)+.58*sin(uv.x*22.-uv.y*8.-uTime*1.1);
-  float drift = wind*.8+r.z*tau+uTime*.38;
+  float t = work > .5 ? uTime : uTape.w;
+  float wind = sin(uv.y*13.+t*.78)+.58*sin(uv.x*22.-uv.y*8.-t*1.1);
+  float drift = wind*.8+r.z*tau+t*.38;
   vec2 grain = vec2(cos(drift),sin(drift));
 
   if (work > .5) {
@@ -281,64 +281,54 @@ void expose(inout vec3 pos, inout vec4 paint, inout float size, uint id, vec2 uv
     return;
   }
 
-  // Tape mode: single living frame halo at rest, or dual outgoing/incoming
-  // clips flying in lockstep with their colored particle fringes during switch.
-  bool incoming = !uSliding || ((id & 1u) != 0u);
-  vec4 rect = uSliding ? (incoming ? uSlideIn : uSlideOut) : uPrint;
-  vec3 rgb = incoming ? textureLod(uTexIn,uv,0.).rgb : textureLod(uTexOut,uv,0.).rgb;
-
-  vec2 p = local*rect.zw;
-  vec2 margin = (.5-abs(local))*rect.zw/max(rect.z,rect.w);
+  // Build the entire fringe in the resting card's coordinates, including
+  // its edge falloff. Only the finished print travels with the DOM slot.
+  vec2 p = local*uPrint.zw;
+  vec2 margin = (.5-abs(local))*uPrint.zw/max(uPrint.z,uPrint.w);
   float edge = min(margin.x,margin.y);
   float fray = 1.-smoothstep(-.008,.079,edge+.014*wind);
   float loose = fray*fray*(.2+.8*k.y*k.y);
-  float scale = rect.w / max(uPrint.w,.0001);
-  if (uSliding) {
-    // Keep the fringe in local frame space. A screen-space velocity offset
-    // would pull even the innermost grains away from the leading edge.
-    float spread = (.021+.092*k.x*k.x+.032*level)*rect.w;
-    p += grain*loose*spread;
-    arrive = 1.;
-    flight = 0.;
-  } else {
-    p += (grain+vec2(.62*wind,0.))*loose*(.012+.065*k.x*k.x+.023*level);
-  }
-
-  float veil = flight;
-  float fringeAlpha = (uSliding ? .6 : .51)*fray;
-  float opacity = mix(fringeAlpha,.92,smoothstep(.0,.58,veil));
-  // Preserve optical ink mass across the 50/50 outgoing/incoming split.
-  float densityAlpha = uSliding ? 1.32 : 1.;
-  float densitySize = uSliding ? 1.20 : 1.;
-  float depthFade = uSliding ? (.76 + .24*clamp((scale-.85)/.15,0.,1.)) : 1.;
-
-  pos.xy = mix(pos.xy,rect.xy+p,arrive);
-  pos.xy += flight*vec2(.067*cos(5.*r.y+2.*k.w),.072*sin(5.*r.x+uTime));
-  paint = mix(paint,vec4(rgb,min(1.,opacity*densityAlpha*depthFade)*(.69+.31*r.z)),arrive);
-  size = mix(size,(.00126+.00086*k.x+.001*loose+.00068*veil)*densitySize*(.85+.15*scale),arrive);
+  p += (grain+vec2(.62*wind,0.))*loose*(.012+.065*k.x*k.x+.023*level);
+  vec3 rgb = vec3(0.);
+  if (uFilm.z < 1.) rgb = textureLod(uPoster,uv,0.).rgb;
+  if (uFilm.z > 0.) rgb = mix(rgb,textureLod(uTexIn,uv,0.).rgb,uFilm.z);
+  float opacity = mix(.51*fray,.92,smoothstep(.0,.58,flight));
+  pos.xy = mix(pos.xy,uPrint.xy+p,arrive);
+  pos.xy += flight*vec2(.067*cos(5.*r.y+2.*k.w),.072*sin(5.*r.x+t));
+  paint = mix(paint,vec4(rgb,opacity*(.69+.31*r.z)),arrive);
+  size = mix(size,.00126+.00086*k.x+.001*loose+.00068*flight,arrive);
 }
 
 void main() {
   uint id = uint(gl_VertexID);
+  vec2 uv = paper(id);
+  bool tape = uFilm.x > .0 && uFilm.y < .5;
+  // Even at maximum wind, the inner print contributes no visible grains.
+  if (tape && uFilm.x == 1. && all(greaterThan((.5-abs(uv-.5))*uPrint.zw,vec2(.102*max(uPrint.z,uPrint.w))))) {
+    gl_Position = vec4(2.,2.,0.,1.);
+    gl_PointSize = 0.;
+    vInk = vec4(0.);
+    return;
+  }
   vec4 r = random4(id);
   vec4 k = random4(id + 4312746u);
-  vec2 uv = paper(id);
   vec3 pos = vec3(0.);
   vec4 paint = vec4(0.);
   float size = 0.;
   if (uFilm.x < 1.) sculpture(pos,paint,size,uv,r,k);
-  if (uFilm.x > .0) expose(pos,paint,size,id,uv,r,k);
-  if (!uSliding) {
-    float edgeStart = (uFilm.x > .0 && uFilm.y < .5) ? .475 : .46;
-    paint.a *= 1.-smoothstep(edgeStart,.499,max(abs(pos.x),abs(pos.y)));
-  }
-  if (uFilm.x > .0 && uFilm.y < .5 && paint.a <= .0001) {
+  if (uFilm.x > .0) expose(pos,paint,size,uv,r,k);
+  paint.a *= 1.-smoothstep(tape ? .475 : .46,.499,max(abs(pos.x),abs(pos.y)));
+  if (tape && paint.a <= .0001) {
     gl_PointSize = 0.;
     gl_Position = vec4(2.,2.,0.,1.);
     vInk = vec4(0.);
     return;
   }
   gl_PointSize = clamp(size*uSize*uRadius,1.,14.);
+  if (tape) {
+    pos.xy = uPrint.xy + (pos.xy-uPrint.xy)*uTape.z + uTape.xy;
+    gl_PointSize *= uTape.z;
+  }
   gl_Position = vec4(2.*pos.xy*uViewScale,0.,1.);
   vInk = paint;
 }

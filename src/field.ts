@@ -37,6 +37,11 @@ export interface FilmSwitchOptions {
   readonly direction: -1 | 1
   readonly posterUrl: string
   readonly resumeExisting: boolean
+  readonly onSettled: () => void
+}
+
+function tapeState(phase: number) {
+  return { phase, level: 0, blend: 0, poster: false, live: false, loading: true }
 }
 
 const counts = [840000, 515000, 312000, 190000, 105000, 58000] as const
@@ -76,9 +81,11 @@ function compile(gl: WebGL2RenderingContext) {
 
   const texIn = gl.createTexture()
   const texOut = gl.createTexture()
+  const posters = [gl.createTexture(), gl.createTexture()] as const
   const cover = gl.createTexture()
   const targets = gl.createTexture()
-  if (!texIn || !targets || !cover || !texOut) {
+  if (!texIn || !targets || !cover || !texOut || !posters[0] || !posters[1]) {
+    for (const texture of posters) gl.deleteTexture(texture)
     if (texOut) gl.deleteTexture(texOut)
     if (cover) gl.deleteTexture(cover)
     if (texIn) gl.deleteTexture(texIn)
@@ -87,7 +94,7 @@ function compile(gl: WebGL2RenderingContext) {
     return null
   }
 
-  for (const [unit, texture] of [[0, texIn], [2, cover], [3, texOut]] as const) {
+  for (const [unit, texture] of [[0, texIn], [2, cover], [3, texOut], [4, posters[0]], [5, posters[1]]] as const) {
     gl.activeTexture(gl.TEXTURE0 + unit)
     gl.bindTexture(gl.TEXTURE_2D, texture)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
@@ -105,13 +112,12 @@ function compile(gl: WebGL2RenderingContext) {
     gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, new Uint16Array(TARGET_DIM * TARGET_DIM * TARGET_LAYERS * 4))
 
   const uniform = (name: string) => gl.getUniformLocation(program, name)
-  gl.uniform1i(uniform('uTexIn'), 0)
   gl.uniform1i(uniform('uTargets'), 1)
   gl.uniform1i(uniform('uCover'), 2)
   gl.uniform1i(uniform('uTexOut'), 3)
 
   return {
-    program, texIn, targets, cover, texOut,
+    program, texIn, targets, cover, texOut, posters,
     size: uniform('uSize'),
     viewScale: uniform('uViewScale'),
     entrance: uniform('uEntrance'),
@@ -127,9 +133,9 @@ function compile(gl: WebGL2RenderingContext) {
     bands: uniform('uBands'),
     morph: uniform('uMorph'),
     print: uniform('uPrint'),
-    slideOut: uniform('uSlideOut'),
-    slideIn: uniform('uSlideIn'),
-    sliding: uniform('uSliding'),
+    tape: uniform('uTape'),
+    poster: uniform('uPoster'),
+    source: uniform('uTexIn'),
     film: uniform('uFilm'),
     bend: uniform('uBend'),
   }
@@ -160,9 +166,8 @@ export function startField(
   let film = 0
   let workTone = 0
   let lastVideoTime = -1
-  let dirty = true
-  let inVideoReady = false
-  let hasBaseTexture = false
+  let presentedTime = -1
+  const tapes = { 0: tapeState(0), 1: tapeState(0) }
   let inPosterUrl = ''
   let videoFrame = 0
   let videoFrameTarget: HTMLVideoElement | null = null
@@ -190,8 +195,8 @@ export function startField(
   let inStartScale = .88, inEndScale = 1
   let curOutOffset = 0, curOutScale = 1
   let curInOffset = 0, curInScale = 1
-  const slideOutRect = new Float32Array(4)
-  const slideInRect = new Float32Array(4)
+  const transforms = [new Float32Array([0, 0, 1]), new Float32Array([0, 0, 1])] as const
+  let onSettled: (() => void) | undefined
   let settledReveal = -1
   let settledSlot = -1
 
@@ -256,9 +261,10 @@ export function startField(
       const viewport = shell.getBoundingClientRect()
       const cx = print.left + print.width / 2
       const cy = print.top + print.height / 2
+      // Move the whole clipped fringe beyond the viewport before retiring it.
       travelPx = portrait.matches
-        ? Math.max(cx - viewport.left, viewport.right - cx) + print.width * .54
-        : Math.max(cy - viewport.top, viewport.bottom - cy) + print.height * .54
+        ? Math.max(cx - viewport.left, viewport.right - cx) + .85 * Math.max(cx - bounds.left, bounds.right - cx)
+        : Math.max(cy - viewport.top, viewport.bottom - cy) + .88 * Math.max(cy - bounds.top, bounds.bottom - cy)
     }
     targetPrint[0] = (print.left + print.width / 2 - bounds.left) / bounds.width - .5
     targetPrint[1] = .5 - (print.top + print.height / 2 - bounds.top) / bounds.height
@@ -316,6 +322,7 @@ export function startField(
     }
     videoFrame = 0
     videoFrameTarget = null
+    presentedTime = lastVideoTime = -1
   }
 
   // Decode the native movie once. The same frame supplies the photographic
@@ -325,9 +332,9 @@ export function startField(
     const video = projection.slots[activeSlot].video
     if (!watching || !video.requestVideoFrameCallback) return
     videoFrameTarget = video
-    const onFrame = () => {
+    const onFrame: VideoFrameRequestCallback = (_, metadata) => {
       if (!watching || video !== projection.slots[activeSlot].video) return
-      dirty = true
+      presentedTime = metadata.mediaTime
       videoFrame = video.requestVideoFrameCallback(onFrame)
     }
     videoFrame = video.requestVideoFrameCallback(onFrame)
@@ -353,11 +360,12 @@ export function startField(
     activeLayer.style.opacity = String(activeOpacity)
     otherLayer.style.transform = 'translate3d(0px, 0px, 0) scale(1)'
     otherLayer.style.opacity = '0'
+    transforms[activeSlot].set([0, 0, 1])
     settledReveal = activeOpacity
     settledSlot = activeSlot
   }
 
-  function placeSlot(slot: 0 | 1, rect: Float32Array, offset: number, scale: number, opacity: number) {
+  function placeSlot(slot: 0 | 1, offset: number, scale: number, opacity: number) {
     const distance = offset * travelPx
     const tx = portrait.matches ? distance : 0
     const ty = portrait.matches ? 0 : distance
@@ -366,10 +374,10 @@ export function startField(
     layer.style.opacity = String(opacity)
 
     // Use the same transform about the measured stage center, without print easing.
-    rect[0] = targetPrint[0]! + tx / fieldSize
-    rect[1] = targetPrint[1]! - ty / fieldSize
-    rect[2] = targetPrint[2]! * scale
-    rect[3] = targetPrint[3]! * scale
+    const transform = transforms[slot]
+    transform[0] = tx / fieldSize
+    transform[1] = -ty / fieldSize
+    transform[2] = scale
   }
 
   function applySlideFrame(u: number, reveal: number) {
@@ -380,50 +388,63 @@ export function startField(
     curInOffset = inStartOffset + (inEndOffset - inStartOffset) * p
     curInScale = inStartScale + (inEndScale - inStartScale) * p
 
-    placeSlot(outgoingSlot, slideOutRect, curOutOffset, curOutScale, reveal * (1 - .16 * p))
-    placeSlot(activeSlot, slideInRect, curInOffset, curInScale, reveal * (.84 + .16 * p))
+    placeSlot(outgoingSlot, curOutOffset, curOutScale, reveal * (1 - .16 * p))
+    placeSlot(activeSlot, curInOffset, curInScale, reveal * (.84 + .16 * p))
     settledReveal = -1
   }
 
-  function bindPosterToTexIn(posterUrl: string, posterEl: HTMLImageElement) {
-    if (!posterUrl) return
-    const cached = decodedImages.get(posterUrl)
-    if (cached) {
-      uploadTexIn(cached)
-      hasBaseTexture = true
-      return
+  function prepareTape(slot: 0 | 1, url: string) {
+    const state = tapeState(time)
+    tapes[slot] = state
+    const bind = (image: HTMLImageElement | null) => {
+      if (!gl || !shader || tapes[slot] !== state) return
+      state.loading = false
+      if (!image || state.live) return
+      gl.activeTexture(gl.TEXTURE4 + slot)
+      gl.bindTexture(gl.TEXTURE_2D, shader.posters[slot])
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
+      state.poster = true
     }
-    if (posterEl.complete && posterEl.naturalWidth > 0) {
-      uploadTexIn(posterEl)
-      hasBaseTexture = true
+    const cached = decodedImages.get(url)
+    if (cached) bind(cached)
+    else {
+      const poster = projection.slots[slot].poster
+      void poster.decode().then(() => bind(poster), () => bind(null))
     }
-    void loadImage(posterUrl).then(img => {
-      if (watching && !inVideoReady && inPosterUrl === posterUrl && img) {
-        uploadTexIn(img)
-        hasBaseTexture = true
-      }
-    })
+  }
+
+  function finishSlide() {
+    slideActive = false
+    const play = onSettled
+    onSettled = undefined
+    play?.()
   }
 
   function updateExposure(dt: number) {
     if (watching) {
       const active = projection.slots[activeSlot]
       const video = active.video
+      const state = tapes[activeSlot]
+      const stamp = videoFrameTarget ? presentedTime : video.currentTime
+      const decoded = !slideActive && stamp >= 0 && video.readyState >= 2 && !video.seeking && video.videoWidth > 0
+      const playing = decoded && !video.paused && stamp > 0
+      // The files themselves include black lead-in frames. Hold the matching
+      // poster through those frames, then blend in presented video only.
       if (
-        video.readyState >= 2 &&
-        !video.seeking &&
-        video.videoWidth > 0 &&
-        (dirty || (!videoFrame && Math.abs(video.currentTime - lastVideoTime) >= 1 / 30))
+        decoded && (state.live || (playing && stamp >= .2)) &&
+        (videoFrameTarget ? stamp !== lastVideoTime : Math.abs(stamp - lastVideoTime) >= 1 / 30)
       ) {
         uploadTexIn(video)
-        inVideoReady = true
-        hasBaseTexture = true
-        lastVideoTime = video.currentTime
-        dirty = false
-        workTone = 0
+        state.live = true
+        lastVideoTime = stamp
         if (active.layer.dataset.ready !== 'true') active.layer.dataset.ready = 'true'
       }
-      if (hasBaseTexture) film = Math.min(1, film + dt / .66)
+      if (playing) {
+        if (state.live) state.blend = state.poster ? Math.min(1, state.blend + dt / .16) : 1
+        state.phase += dt * (.75 + speed * .45)
+        state.level += (score.filmLevel - state.level) * (1 - Math.exp(-dt * 18))
+      }
+      if (state.poster || state.live) film = Math.min(1, film + dt / .66)
     } else if (desiredWork) {
       const image = decodedImages.get(desiredWork.url)
       if (image && desiredWork.url !== displayedWork?.url) {
@@ -439,7 +460,6 @@ export function startField(
       if (!film) {
         displayedWork = null
         exchange = 1
-        hasBaseTexture = false
       }
     }
 
@@ -461,12 +481,13 @@ export function startField(
       workPrint.style.opacity = '0'
       const reveal = smooth((film - .53) / .47)
       if (slideActive) {
-        slideElapsed += dt
+        const incoming = tapes[activeSlot]
+        if (!incoming.loading && (film === 1 || !incoming.poster)) slideElapsed += dt
         const u = Math.min(1, slideElapsed / SLIDE_DURATION)
         applySlideFrame(u, reveal)
         if (u >= 1) {
-          slideActive = false
           resetSlotLayers(reveal)
+          finishSlide()
         }
       } else {
         if (settledReveal !== reveal || settledSlot !== activeSlot) {
@@ -543,17 +564,33 @@ export function startField(
     gl.uniform1fv(shader.gestures, gestures)
     gl.uniform4fv(shader.morph, morph)
     gl.uniform4fv(shader.print, currentPrint)
-    gl.uniform4fv(shader.slideOut, slideOutRect)
-    gl.uniform4fv(shader.slideIn, slideInRect)
-    gl.uniform1i(shader.sliding, Number(slideActive))
-    gl.uniform4f(shader.film, film, workTone, exchange, score.filmLevel)
     gl.uniform2f(shader.bend, bend, bendPhase)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)
     gl.uniform3f(shader.touch, x, y, pressure)
     // Launch one 256² cloud, restoring the adaptive density as it regroups.
     const count = counts[level]!
     const density = smooth((burst - .21) / .57)
-    gl.drawArrays(gl.POINTS, 0, Math.round(TARGET_POINTS + (count - TARGET_POINTS) * density))
+    const points = Math.round(TARGET_POINTS + (count - TARGET_POINTS) * density)
+    if (film > 0 && !workTone) {
+      if (slideActive) drawTape(outgoingSlot, points)
+      drawTape(activeSlot, points)
+    } else {
+      gl.uniform1i(shader.source, 0)
+      gl.uniform4f(shader.film, film, workTone, exchange, score.filmLevel)
+      gl.drawArrays(gl.POINTS, 0, points)
+    }
+  }
+
+  function drawTape(slot: 0 | 1, points: number) {
+    if (!gl || !shader) return
+    const state = tapes[slot]
+    if (!state.poster && !state.live) return
+    const transform = transforms[slot]
+    gl.uniform1i(shader.source, slot === activeSlot ? 0 : 3)
+    gl.uniform1i(shader.poster, 4 + slot)
+    gl.uniform4f(shader.tape, transform[0]!, transform[1]!, transform[2]!, state.phase)
+    gl.uniform4f(shader.film, film, 0, smooth(state.blend), state.level)
+    gl.drawArrays(gl.POINTS, 0, points)
   }
 
   function tick(now: number) {
@@ -586,7 +623,9 @@ export function startField(
 
     // Ignore occluded-window / background timer stalls (>120ms) so tab
     // switches never falsely downgrade desktop particle fidelity.
-    if (elapsed < 120) {
+    if (slideActive || (watching && tapes[activeSlot].blend < 1)) {
+      samples = sampleTime = 0
+    } else if (elapsed < 120) {
       sampleTime += elapsed
       if (++samples >= 45) {
         if (sampleTime / samples > 19 && level < counts.length - 1) {
@@ -637,15 +676,6 @@ export function startField(
   track.addEventListener('play', staticMorph, options)
   track.addEventListener('pause', staticMorph, options)
 
-  for (const slot of projection.slots) {
-    slot.video.addEventListener('seeked', () => {
-      if (watching && slot.video === projection.slots[activeSlot].video) dirty = true
-    }, options)
-    slot.video.addEventListener('loadeddata', () => {
-      if (watching && slot.video === projection.slots[activeSlot].video) dirty = true
-    }, options)
-  }
-
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   observer.observe(shell)
@@ -672,11 +702,7 @@ export function startField(
   canvas.addEventListener('webglcontextlost', event => {
     event.preventDefault()
     shader = null
-    dirty = true
-    inVideoReady = false
-    hasBaseTexture = false
-    slideActive = false
-    lastVideoTime = -1
+    finishSlide()
     film = 0
     exchange = 1
     resetSlotLayers(0)
@@ -696,15 +722,7 @@ export function startField(
         const cached = decodedImages.get(displayedWork.url)
         if (cached) uploadTexIn(cached)
       } else if (watching) {
-        const active = projection.slots[activeSlot]
-        if (active.video.readyState >= 2 && active.video.videoWidth > 0 && !active.video.seeking) {
-          uploadTexIn(active.video)
-          inVideoReady = true
-          hasBaseTexture = true
-        } else if (inPosterUrl) {
-          bindPosterToTexIn(inPosterUrl, active.poster)
-        }
-        dirty = true
+        prepareTape(activeSlot, inPosterUrl)
       }
       field.classList.remove('lost')
       resize()
@@ -773,33 +791,15 @@ export function startField(
         slideActive = false
         workPrint.style.opacity = '0'
         measureElement(projection.stage, !fromWork)
-        const active = projection.slots[activeSlot]
-        if (
-          active.layer.dataset.ready === 'true' &&
-          active.video.readyState >= 2 &&
-          !active.video.seeking &&
-          active.video.videoWidth > 0
-        ) {
-          uploadTexIn(active.video)
-          inVideoReady = true
-          hasBaseTexture = true
-          lastVideoTime = active.video.currentTime
-          dirty = false
-        } else {
-          inVideoReady = false
-          hasBaseTexture = false
-          lastVideoTime = -1
-          dirty = true
-          bindPosterToTexIn(inPosterUrl, active.poster)
-        }
+        prepareTape(activeSlot, inPosterUrl)
         resetSlotLayers(running ? smooth((film - .53) / .47) : 1)
         if (running) watchActiveVideoFrame()
       } else {
         if (slideActive) film = Math.min(film, .52)
         slideActive = false
+        onSettled = undefined
         if (!running) {
           film = 0
-          hasBaseTexture = false
           resetSlotLayers(0)
         } else {
           resetSlotLayers(smooth((film - .53) / .47))
@@ -810,21 +810,8 @@ export function startField(
       if (!watching) return
       cancelVideoFrame()
       measureElement(projection.stage, true)
-      const outSlot = projection.slots[opts.fromSlot]
-      const inSlot = projection.slots[opts.toSlot]
-
-      // Snapshot the departing frame onto the GPU (uTexOut) before swapping
-      // handles — zero CPU readback.
-      if (opts.fromSlot === activeSlot) {
-        if (inVideoReady && outSlot.video.readyState >= 2 && !outSlot.video.seeking && outSlot.video.videoWidth > 0) {
-          uploadTexIn(outSlot.video)
-        } else if (!hasBaseTexture) {
-          const fallback = decodedImages.get(inPosterUrl)
-          if (fallback) uploadTexIn(fallback)
-          else if (outSlot.poster.complete && outSlot.poster.naturalWidth > 0) uploadTexIn(outSlot.poster)
-        }
-        swapFilmTextures()
-      }
+      // Keep exactly the texture used by the last draw, even mid-blend.
+      swapFilmTextures()
 
       const minScale = portrait.matches ? .85 : .88
       const wasSliding = slideActive
@@ -841,22 +828,12 @@ export function startField(
       bend = 0
       bendPhase = 0
 
-      if (opts.resumeExisting && inSlot.video.readyState >= 2 && inSlot.video.videoWidth > 0 && !inSlot.video.seeking) {
-        uploadTexIn(inSlot.video)
-        inVideoReady = true
-        hasBaseTexture = true
-        lastVideoTime = inSlot.video.currentTime
-        dirty = false
-      } else {
-        inVideoReady = false
-        lastVideoTime = -1
-        dirty = true
-        bindPosterToTexIn(opts.posterUrl, inSlot.poster)
-      }
+      if (!opts.resumeExisting) prepareTape(activeSlot, opts.posterUrl)
+      onSettled = opts.onSettled
 
-      if (!running) {
-        slideActive = false
+      if (!running || !shader) {
         resetSlotLayers(1)
+        finishSlide()
         return
       }
 
@@ -885,7 +862,7 @@ export function startField(
         inside = pressed = false
         beatEnvelope = 0
         film = 0
-        slideActive = false
+        finishSlide()
         cancelVideoFrame()
         updateMorph(1)
         displayedWork = null
@@ -901,7 +878,6 @@ export function startField(
       if (running) {
         if (desiredWork) void loadImage(desiredWork.url)
         if (watching) {
-          dirty = true
           watchActiveVideoFrame()
         }
       }
@@ -917,6 +893,7 @@ export function startField(
       cancelAnimationFrame(frame)
       cancelVideoFrame()
       if (shader) {
+        for (const texture of shader.posters) gl.deleteTexture(texture)
         gl.deleteTexture(shader.cover)
         gl.deleteTexture(shader.texOut)
         gl.deleteTexture(shader.texIn)

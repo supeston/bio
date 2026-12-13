@@ -183,7 +183,8 @@ function App() {
   }, [applyFallbackPreview])
 
   const handleFilmSwitch = useCallback((options: FilmSwitchOptions) => {
-    field.current?.switchFilm(options)
+    if (field.current) field.current.switchFilm(options)
+    else options.onSettled()
   }, [])
 
   const isFilmSliding = useCallback(() => {

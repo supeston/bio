@@ -205,6 +205,7 @@ export function Player({
   const scrubValueRef = useRef(0)
   const lastClockSecRef = useRef(-1)
   const activeSlotRef = useRef<0 | 1>(0)
+  const playOnSettle = useRef(true)
   const slotFilmIdRef = useRef<[string | null, string | null]>([null, null])
   const filmIndexRef = useRef(0)
   const [activeSlot, setActiveSlot] = useState<0 | 1>(0)
@@ -288,10 +289,10 @@ export function Player({
     const layerEl = slot.layer.current
     if (!videoEl || !layerEl) return
     if (videoEl.readyState >= 2 && !videoEl.seeking && videoEl.videoWidth > 0) {
-      layerEl.dataset.ready = 'true'
+      if (!motion) layerEl.dataset.ready = 'true'
       setWaiting(false)
     }
-  }, [getSlot])
+  }, [getSlot, motion])
 
   const playFilm = useCallback((target?: HTMLVideoElement | null) => {
     const film = target ?? getActiveVideo()
@@ -329,8 +330,6 @@ export function Player({
       isFilmSliding() &&
       slotFilmIdRef.current[inSlotIdx] === next.id &&
       !inVideo.error &&
-      inVideo.readyState >= 2 &&
-      inVideo.videoWidth > 0 &&
       !inVideo.ended
 
     filmIndexRef.current = wrapped
@@ -338,6 +337,8 @@ export function Player({
     setActiveSlot(inSlotIdx)
     setFilmIndex(wrapped)
     setDuration(next.duration)
+    playOnSettle.current = true
+    setPaused(false)
     setError(false)
     lastClockSecRef.current = -1
 
@@ -345,10 +346,8 @@ export function Player({
     inLayer.dataset.active = 'true'
 
     if (isReversal) {
-      inLayer.dataset.ready = 'true'
       setWaiting(false)
       paintPlayhead(inVideo.currentTime, next.duration, true)
-      fadeVolume(inVideo, 0.01, 1, 220)
     } else {
       if (inPoster.getAttribute('src') !== posterUrl) {
         inPoster.src = posterUrl
@@ -359,22 +358,17 @@ export function Player({
         !inVideo.error &&
         inVideo.readyState >= 1
 
-      if (alreadyLoaded && inVideo.readyState >= 2 && inVideo.currentTime === 0 && !inVideo.seeking && inVideo.videoWidth > 0) {
-        inLayer.dataset.ready = 'true'
-        setWaiting(false)
+      inLayer.dataset.ready = 'false'
+      setWaiting(true)
+      inVideo.preload = 'auto'
+      if (alreadyLoaded) {
+        inVideo.currentTime = 0
       } else {
-        inLayer.dataset.ready = 'false'
-        setWaiting(true)
-        if (alreadyLoaded) {
-          inVideo.currentTime = 0
-        } else {
-          inVideo.src = asset(next.src)
-          inVideo.load()
-        }
+        inVideo.src = asset(next.src)
+        inVideo.load()
       }
       slotFilmIdRef.current[inSlotIdx] = next.id
       paintPlayhead(0, next.duration, true)
-      fadeVolume(inVideo, 0.01, 1, 280)
     }
 
     onFilmSwitch({
@@ -383,9 +377,12 @@ export function Player({
       direction,
       posterUrl,
       resumeExisting: isReversal,
+      onSettled() {
+        if (!playOnSettle.current) return
+        fadeVolume(inVideo, 0.01, 1, isReversal ? 220 : 280)
+        playFilm(inVideo)
+      },
     })
-
-    playFilm(inVideo)
   }, [getSlot, isFilmSliding, onFilmSwitch, paintPlayhead, playFilm])
 
   const stepFilm = useCallback((delta: -1 | 1) => {
@@ -439,7 +436,7 @@ export function Player({
       setWaiting(true)
       film.currentTime = 0
     } else if (film.readyState >= 2 && film.videoWidth > 0 && !film.seeking) {
-      activeLayer.dataset.ready = 'true'
+      activeLayer.dataset.ready = String(!motion)
       setWaiting(false)
     } else {
       activeLayer.dataset.ready = 'false'
@@ -483,11 +480,16 @@ export function Player({
   }, [audio, slotRefs, onFilmChange])
 
   const toggle = useCallback(() => {
+    if (isFilmSliding()) {
+      playOnSettle.current = !playOnSettle.current
+      setPaused(!playOnSettle.current)
+      return
+    }
     const film = getActiveVideo()
     if (!film) return
     if (film.paused) playFilm(film)
     else film.pause()
-  }, [getActiveVideo, playFilm])
+  }, [getActiveVideo, isFilmSliding, playFilm])
 
   // Keep the tape reel looping continuously (0831 → 0829 → 0811 → 0831) while Tape
   // mode is open so the viewer is never abruptly ejected.
