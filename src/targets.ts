@@ -98,38 +98,6 @@ function interiorDistance(mask: Float32Array, size: number): Float32Array {
   return grid
 }
 
-function boxBlur(src: Float32Array, size: number, radius: number): Float32Array {
-  const tmp = new Float32Array(size * size)
-  const dst = new Float32Array(size * size)
-  const inv = 1 / (radius * 2 + 1)
-  for (let y = 0; y < size; y++) {
-    const row = y * size
-    let sum = 0
-    for (let k = -radius; k <= radius; k++) {
-      sum += src[row + Math.min(size - 1, Math.max(0, k))]!
-    }
-    for (let x = 0; x < size; x++) {
-      tmp[row + x] = sum * inv
-      const add = Math.min(size - 1, x + radius + 1)
-      const sub = Math.max(0, x - radius)
-      sum += src[row + add]! - src[row + sub]!
-    }
-  }
-  for (let x = 0; x < size; x++) {
-    let sum = 0
-    for (let k = -radius; k <= radius; k++) {
-      sum += tmp[Math.min(size - 1, Math.max(0, k)) * size + x]!
-    }
-    for (let y = 0; y < size; y++) {
-      dst[y * size + x] = sum * inv
-      const add = Math.min(size - 1, y + radius + 1)
-      const sub = Math.max(0, y - radius)
-      sum += tmp[add * size + x]! - tmp[sub * size + x]!
-    }
-  }
-  return dst
-}
-
 function packSortedCloud(
   xs: Float32Array,
   ys: Float32Array,
@@ -336,145 +304,10 @@ function sampleIconTarget(
   )
 }
 
-function sampleCoverImage(img: HTMLImageElement): Uint16Array {
-  const S = TARGET_DIM
-  const canvas = document.createElement('canvas')
-  canvas.width = canvas.height = S
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
-
-  // Paint onto crisp white paper with a small clean margin.
-  ctx.fillStyle = '#fff'
-  ctx.fillRect(0, 0, S, S)
-  const pad = Math.round(S * 0.035)
-  ctx.drawImage(img, pad, pad, S - pad * 2, S - pad * 2)
-
-  const rgba = ctx.getImageData(0, 0, S, S).data
-  const rawDark = new Float32Array(S * S)
-  const darkness = new Float32Array(S * S)
-  for (let y = 0; y < S; y++) {
-    const ny = (y / (S - 1)) * 2 - 1
-    for (let x = 0; x < S; x++) {
-      const nx = (x / (S - 1)) * 2 - 1
-      const o = (y * S + x) * 4
-      const luma = (0.2126 * rgba[o]! + 0.7152 * rgba[o + 1]! + 0.0722 * rgba[o + 2]!) / 255
-      let d = Math.max(0, 1 - luma)
-      // Feather only the outermost 5% border so the crop rim dissolves softly
-      // without softening interior hair or collar silhouettes.
-      const border = 1 - Math.max(Math.abs(nx), Math.abs(ny))
-      const rim = Math.min(1, Math.max(0, (border - 0.015) / 0.055))
-      d *= rim * rim * (3 - 2 * rim)
-      rawDark[y * S + x] = d
-      // High-contrast ink curve keeps white highlights and paper spotless.
-      const s = Math.min(1, Math.max(0, (d - 0.11) / 0.82))
-      darkness[y * S + x] = s * s * (3 - 2 * s)
-    }
-  }
-
-  // Sobel gradient boosts fine manga ink strokes strictly on inked pixels
-  // (never spilling particles onto adjacent white hair streaks or paper).
-  const grad = new Float32Array(S * S)
-  for (let y = 1; y < S - 1; y++) {
-    for (let x = 1; x < S - 1; x++) {
-      const idx = y * S + x
-      if (rawDark[idx]! < 0.12) continue
-      const tl = rawDark[(y - 1) * S + (x - 1)]!
-      const tc = rawDark[(y - 1) * S + x]!
-      const tr = rawDark[(y - 1) * S + (x + 1)]!
-      const ml = rawDark[y * S + (x - 1)]!
-      const mr = rawDark[y * S + (x + 1)]!
-      const bl = rawDark[(y + 1) * S + (x - 1)]!
-      const bc = rawDark[(y + 1) * S + x]!
-      const br = rawDark[(y + 1) * S + (x + 1)]!
-      const gx = -tl + tr - 2 * ml + 2 * mr - bl + br
-      const gy = -tl - 2 * tc - tr + bl + 2 * bc + br
-      const inkGate = Math.min(1, Math.max(0, (rawDark[idx]! - 0.12) / 0.24))
-      grad[idx] = Math.min(1, Math.hypot(gx, gy) * 0.45) * inkGate
-    }
-  }
-
-  const softDark = boxBlur(darkness, S, 7)
-  const weights = new Float32Array(S * S)
-  for (let i = 0; i < S * S; i++) {
-    const d = darkness[i]!
-    const g = grad[i]!
-    if (d < 0.025 && g < 0.06) continue
-    // Slightly compress heavy solid-black density while lifting crisp dark
-    // linework so both the dark hair mass and fine manga lines read sharply.
-    const mass = Math.pow(d, 0.92)
-    const stroke = Math.pow(g, 0.9) * 1.15
-    weights[i] = mass + stroke
-  }
-
-  // Center ink slightly toward the visual center of the illustration.
-  let sumW = 0, sumX = 0, sumY = 0
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const w = weights[y * S + x]!
-      if (w > 0) {
-        sumW += w
-        sumX += w * (x / S - 0.5)
-        sumY += w * (0.5 - y / S)
-      }
-    }
-  }
-  const cx = sumW > 0 ? (sumX / sumW) * 0.35 : 0
-  const cy = sumW > 0 ? (sumY / sumW) * 0.35 : 0
-  const span = 0.68
-
-  return sampleFromWeights(
-    S,
-    weights,
-    (i, px, py, rng, xs, ys, zs, tones, edges) => {
-      const ux = (px + rng()) / S - 0.5 - cx
-      const uy = 0.5 - (py + rng()) / S - cy
-      const idx = py * S + px
-      const d = darkness[idx]!
-      const g = grad[idx]!
-      const sd = softDark[idx]!
-      const r = Math.hypot(ux, uy)
-
-      // Smooth volumetric relief without high-variance Z-noise that would blur
-      // fine 2px ink strands under perspective tilt.
-      const dome = Math.cos(Math.min(1, r * 2.0) * 1.1) * 0.042
-      const strata = (sd - 0.25) * 0.056 + g * 0.018
-      const scatter = (rng() * 2 - 1) * (0.003 + 0.006 * sd)
-      const z = dome + strata + scatter
-
-      const tone = Math.min(1, Math.pow(d, 0.65) * 0.88 + g * 0.5)
-      const edge = Math.min(1, g * 1.55 + (d > 0.72 ? 0.3 : 0))
-
-      xs[i] = ux * span
-      ys[i] = uy * span
-      zs[i] = Math.max(-0.24, Math.min(0.24, z))
-      tones[i] = Math.round(tone * 255)
-      edges[i] = Math.round(edge * 255)
-    },
-    0x51a7c0de,
-  )
-}
-
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const img = new Image()
-    img.decoding = 'async'
-    img.onload = () => resolve(img)
-    img.onerror = () => reject(new Error(`Failed to load ${url}`))
-    img.src = url
-  })
-}
-
 export async function buildTargets(
-  coverUrl: string,
   onLayer: (layer: number, data: Uint16Array) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  // Start fetching the 12 KB cover immediately in parallel with icon builds.
-  const coverPromise = loadImage(coverUrl).catch(reason => {
-    console.warn('Album cover echo unavailable', reason)
-    return null
-  })
-
-  // Build social icons first across yielded slices so link hover works within ~15ms.
   const iconSpecs: Array<[number, string, number, number, 'telegram' | 'github' | 'discord']> = [
     [targetIndex.telegram, telegramPlanePath(), 0.60, 0x1a9e5001, 'telegram'],
     [targetIndex.github, siGithub.path, 0.55, 0x6170ab02, 'github'],
@@ -488,10 +321,4 @@ export async function buildTargets(
     onLayer(layer, cloud)
     await yieldToMain()
   }
-
-  const coverImg = await coverPromise
-  if (signal.aborted || !coverImg) return
-  const coverCloud = sampleCoverImage(coverImg)
-  if (signal.aborted) return
-  onLayer(targetIndex.cover, coverCloud)
 }

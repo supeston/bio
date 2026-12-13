@@ -4,7 +4,7 @@ import { projects, type WorkProject } from './config'
 
 type WorkIndexProps = {
   activeId: string | null
-  onSelect: (project: WorkProject | null) => void
+  onSelect: (project: WorkProject) => void
   onClose: () => void
 }
 
@@ -31,6 +31,7 @@ export function WorkIndex({ activeId, onSelect, onClose }: WorkIndexProps) {
   function handleRowKeyDown(event: React.KeyboardEvent<HTMLAnchorElement>, index: number) {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
+    lastPointerType.current = 'keyboard'
     const next = (index + (event.key === 'ArrowDown' ? 1 : -1) + projects.length) % projects.length
     linkRefs.current[next]?.focus()
   }
@@ -48,42 +49,37 @@ export function WorkIndex({ activeId, onSelect, onClose }: WorkIndexProps) {
           aria-label="Close work"
         >
           <span>Close</span>
-          <span className="timestamp">Esc</span>
         </button>
       </div>
       <ul
         className="work-list"
         role="list"
         data-has-active={activeId !== null}
-        onPointerLeave={e => {
-          if (e.pointerType !== 'touch') onSelect(null)
-        }}
-        onBlur={e => {
-          if (
-            !e.currentTarget.contains(e.relatedTarget as Node | null) &&
-            !matchMedia('(hover: none)').matches
-          ) {
-            onSelect(null)
-          }
-        }}
       >
         {projects.map((project, index) => {
           const isActive = activeId === project.id
           const hasSeparateRepo = Boolean(project.repo && project.repo !== project.url)
+          const repoOnly = project.url.startsWith('https://github.com/')
+          const badge = (
+            <svg className="github-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d={siGithub.path} />
+            </svg>
+          )
           return (
             <li
               key={project.id}
               className="work-row"
               data-active={isActive}
-              onPointerEnter={e => {
+              onPointerMove={e => {
                 lastPointerType.current = e.pointerType
-                if (e.pointerType !== 'touch') onSelect(project)
+                if (!isActive && e.pointerType !== 'touch') onSelect(project)
               }}
             >
               <a
                 ref={el => { linkRefs.current[index] = el }}
                 className="work-link"
                 href={project.url}
+                aria-label={repoOnly ? `${project.title} on GitHub` : undefined}
                 target="_blank"
                 rel="noopener noreferrer"
                 onPointerDown={e => { lastPointerType.current = e.pointerType }}
@@ -94,16 +90,18 @@ export function WorkIndex({ activeId, onSelect, onClose }: WorkIndexProps) {
                     onSelect(project)
                   }
                 }}
-                onFocus={() => onSelect(project)}
+                onFocus={() => {
+                  if (lastPointerType.current !== 'touch') onSelect(project)
+                }}
                 onKeyDown={e => handleRowKeyDown(e, index)}
               >
                 <span className="work-num">{String(index + 1).padStart(2, '0')}</span>
                 <span className="work-name">{project.title}</span>
                 <span className="work-cat">{project.category}</span>
                 <span className="work-open-cue" aria-hidden="true">Open</span>
-                <svg className="work-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
+                {repoOnly ? badge : <svg className="work-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
                   <path d="M2 14 14 2M3 2h11v11" />
-                </svg>
+                </svg>}
               </a>
               {hasSeparateRepo && (
                 <a
@@ -114,9 +112,7 @@ export function WorkIndex({ activeId, onSelect, onClose }: WorkIndexProps) {
                   aria-label={`${project.title} repository on GitHub`}
                   onFocus={() => onSelect(project)}
                 >
-                  <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d={siGithub.path} />
-                  </svg>
+                  {badge}
                 </a>
               )}
             </li>

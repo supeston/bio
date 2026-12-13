@@ -15,6 +15,7 @@ const asset = (path: string) => `${base}${path}`
 function toPreviewSpec(project: WorkProject): WorkPreviewSpec {
   return {
     url: asset(project.preview),
+    signature: projects.indexOf(project) % 7,
     orientation: project.orientation,
     alt: `${project.title} — ${project.category} preview`,
     width: project.width,
@@ -30,7 +31,6 @@ function App() {
   const workButton = useRef<HTMLButtonElement>(null)
   const field = useRef<ReturnType<typeof startField>>(undefined)
   const releaseTimer = useRef(0)
-  const workReleaseTimer = useRef(0)
   const preloadedWork = useRef(false)
   const [supported, setSupported] = useState(true)
   const [watching, setWatching] = useState(false)
@@ -52,7 +52,6 @@ function App() {
     setSupported(!!scene)
     return () => {
       window.clearTimeout(releaseTimer.current)
-      window.clearTimeout(workReleaseTimer.current)
       reduced.removeEventListener('change', sync)
       scene?.dispose()
     }
@@ -95,37 +94,21 @@ function App() {
     field.current?.preloadWork(projects.map(p => asset(p.preview)))
   }, [])
 
-  const handleSelectWork = useCallback((project: WorkProject | null) => {
-    window.clearTimeout(workReleaseTimer.current)
-    if (project) {
-      setActiveWork(project)
-      if (field.current) field.current.previewWork(toPreviewSpec(project))
-      else applyFallbackPreview(project)
-    } else {
-      workReleaseTimer.current = window.setTimeout(() => {
-        setActiveWork(null)
-        if (field.current) field.current.previewWork(null)
-        else applyFallbackPreview(null)
-      }, 90)
-    }
+  const handleSelectWork = useCallback((project: WorkProject) => {
+    setActiveWork(project)
+    if (field.current) field.current.previewWork(toPreviewSpec(project))
+    else applyFallbackPreview(project)
   }, [applyFallbackPreview])
 
   const handleOpenWork = useCallback(() => {
     window.clearTimeout(releaseTimer.current)
-    window.clearTimeout(workReleaseTimer.current)
     field.current?.morph('none')
     handlePreloadWork()
     setWorkOpen(true)
-    if (matchMedia('(hover: none)').matches && projects[0]) {
-      const first = projects[0]
-      setActiveWork(first)
-      if (field.current) field.current.previewWork(toPreviewSpec(first))
-      else applyFallbackPreview(first)
-    }
-  }, [handlePreloadWork, applyFallbackPreview])
+    handleSelectWork(projects[0]!)
+  }, [handlePreloadWork, handleSelectWork])
 
   const handleCloseWork = useCallback(() => {
-    window.clearTimeout(workReleaseTimer.current)
     setWorkOpen(false)
     setActiveWork(null)
     if (field.current) field.current.previewWork(null)
@@ -138,7 +121,6 @@ function App() {
   const handleFilmChange = useCallback((open: boolean) => {
     if (open) {
       window.clearTimeout(releaseTimer.current)
-      window.clearTimeout(workReleaseTimer.current)
       field.current?.morph('none')
       setWorkOpen(false)
       setActiveWork(null)

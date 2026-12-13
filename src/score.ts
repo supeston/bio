@@ -1,86 +1,73 @@
 import scoreUrl from './score.bin?url'
+import reel0831 from './0831.bin?url'
+import reel0829 from './0829.bin?url'
 
-// Cue times follow the cuts in this sped-up edit. Columns are the weights
-// of the double fold, helix, disc and plume in the vertex shader.
-const cues = [
-  [0, .23, 0, 0, 0],
-  [3.4, .96, 0, 0, 0],
-  [6.85, .35, .26, 0, 0],
-  [10.2, .03, .95, 0, 0],
-  [13.08, 0, .68, 0, .24],
-  [13.67, 0, 0, 1, 0],
-  [18.8, .06, 0, .58, .35],
-  [20.47, 0, 0, .05, .93],
-  [27.28, .89, 0, 0, .1],
-  [33.9, 0, .89, 0, 0],
-  [36, .1, .3, 0, 0],
-  [40.32, 0, .92, 0, 0],
-  [40.9, 0, 0, .04, .96],
-  [47.7, .05, .12, .82, 0],
-  [54.52, .9, 0, 0, 0],
-  [61.33, .1, .85, 0, 0],
-  [68.15, 0, 0, .87, .12],
-  [74.42, 0, 0, 0, 1],
-  [75.02, 0, 0, 0, 0],
-  [81.75, .82, 0, 0, 0],
-  [88.6, .12, .82, 0, 0],
-  [93.68, 0, .51, .45, 0],
-  [95.37, 0, 0, 0, 1],
-  [102.2, 0, 0, .98, 0],
-  [108.45, .95, 0, 0, 0],
-  [109, 0, 1, 0, 0],
-  [115.8, 0, .04, .24, .72],
-  [122.62, 0, 0, 1, 0],
-  [129.45, 1, 0, 0, 0],
-  [136.24, 0, 0, .1, .88],
-  [143, 0, 0, 0, 0],
-] as const
+async function load(url: string) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`Score: HTTP ${response.status}`)
+  return new Uint8Array(await response.arrayBuffer())
+}
 
-export function createScore(track: HTMLAudioElement) {
+export function createScore(track: HTMLAudioElement, video: HTMLVideoElement) {
   let samples: Uint8Array | undefined
-  void fetch(scoreUrl).then(response => {
-    if (!response.ok) throw new Error(`Score: HTTP ${response.status}`)
-    return response.arrayBuffer()
-  }).then(data => {
-    samples = new Uint8Array(data)
-  }).catch(reason => console.warn('Spectral controls unavailable', reason))
+  const reels = new Map<string, Uint8Array>()
+  void Promise.all([
+    load(scoreUrl).then(bytes => { samples = bytes }),
+    load(reel0831).then(bytes => reels.set('0831.mp4', bytes)),
+    load(reel0829).then(bytes => reels.set('0829.mp4', bytes)),
+  ]).catch(reason => console.warn('Spectral controls unavailable', reason))
 
-  const form = new Float32Array(4)
-  const bands: [number, number, number, number, number, number] = [0, 0, 0, 0, 0, 0]
-  let playing = 0
+  const bands = new Float32Array(4)
+  let kick = 0, filmLevel = 0
+  let clockTime = 0, lastMediaTime = -1, wasActive = false
+  let source = ''
+  let envelope: Uint8Array | undefined
 
-  function sample(dt: number) {
-    const seconds = track.currentTime
+  function sample(dt: number, watching: boolean) {
     const active = !track.paused && !track.ended && track.readyState >= 2
-    playing += (Number(active) - playing) * (1 - Math.exp(-dt * (active ? 7 : 4)))
-    const frame = seconds * 50
-    const index = Math.floor(frame) * bands.length
+    if (active) {
+      const mediaTime = track.currentTime
+      const rate = Number.isFinite(track.playbackRate) && track.playbackRate > 0 ? track.playbackRate : 1
+      if (!wasActive || Math.abs(mediaTime - clockTime) > .12) {
+        clockTime = mediaTime
+      } else {
+        clockTime += dt * rate
+        if (mediaTime !== lastMediaTime) {
+          clockTime += (mediaTime - clockTime) * (1 - Math.exp(-dt * 14))
+        } else {
+          clockTime = Math.min(clockTime, mediaTime + .055)
+        }
+      }
+      lastMediaTime = mediaTime
+      wasActive = true
+    } else {
+      wasActive = false
+      lastMediaTime = -1
+    }
+
+    const frame = Math.max(0, clockTime * 50)
+    const index = Math.floor(frame) * 6
+    const frac = frame - Math.floor(frame)
+    const read = (offset: number, fallback = 0) => {
+      const a = samples?.[index + offset] ?? fallback
+      const b = samples?.[index + 6 + offset] ?? a
+      return (a + (b - a) * frac) / 255
+    }
     for (let i = 0; i < bands.length; i++) {
-      const value = samples?.[index + i] ?? 0
-      const next = samples?.[index + i + bands.length] ?? value
-      const target = (value + (next - value) * (frame % 1)) / 255
+      const target = active ? read(i) : 0
       const current = bands[i]!
-      const rate = target > current ? 48 : i >= 3 ? 9 : 14
-      bands[i] = current + (target - current) * (1 - Math.exp(-dt * rate))
+      bands[i] = current + (target - current) * (1 - Math.exp(-dt * (target > current ? 22 : 10)))
     }
-    let j = 1
-    while (j < cues.length - 1 && seconds > cues[j]![0]) j++
-    const from = cues[j - 1]!
-    const to = cues[j]!
-    const u = Math.min(1, (seconds - from[0]) / (to[0] - from[0]))
-    const progress = u * u * (3 - 2 * u)
-    for (let i = 0; i < form.length; i++) {
-      const destination = from[i + 1]! * (1 - progress) + to[i + 1]! * progress
-      form[i] = form[i]! + (destination - form[i]!) * (1 - Math.exp(-dt * 13))
+    const impulse = active ? Math.min(1, Math.max(read(4), read(3) * .42) * 1.15) : 0
+    kick += (impulse - kick) * (1 - Math.exp(-dt * (impulse > kick ? 42 : 8.5)))
+
+    if (watching && video.currentSrc !== source) {
+      source = video.currentSrc
+      envelope = reels.get(source.slice(source.lastIndexOf('/') + 1))
     }
+    const level = watching && !video.paused ? (envelope?.[Math.floor(video.currentTime * 50)] ?? 0) / 255 : 0
+    filmLevel += (level - filmLevel) * (1 - Math.exp(-dt * 18))
   }
 
-  return {
-    sample, form, bands,
-    get playing() { return playing },
-    get flow() {
-      const [low, voice, air, hit, , weight] = bands
-      return playing * (.66 + low * .66 + voice * .75 + air * .42 + hit * .84 + weight * 1.25)
-    },
-  }
+  return { sample, bands, get kick() { return kick }, get filmLevel() { return filmLevel } }
 }

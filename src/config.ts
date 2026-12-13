@@ -1,3 +1,12 @@
+export const soundtrack = {
+  title: 'COLD AIR HARDTEKK',
+  version: 'Slowed',
+  duration: 69.24,
+  src: 'media/cold-air.mp3',
+  cover: 'media/cold-air.jpg',
+  levels: [5,5,6,6,6,15,20,20,19,21,20,26,26,24,24,26,24,27,26,23,26,25,25,28,28,27,28,28,20,17,16,17,17,22,26,26,23,26,25,24,26,26,24,26,24,27,28,30,29,28,24,4],
+} as const
+
 export const profiles = {
   Telegram: 'https://t.me/proxur',
   GitHub: 'https://github.com/supeston',
@@ -105,16 +114,6 @@ export const projects: readonly WorkProject[] = [
     category: 'Web',
     url: 'https://dantelelabyga.ru',
     preview: 'media/work/dantelelabyga.webp',
-    orientation: 'landscape',
-    width: 960,
-    height: 600,
-  },
-  {
-    id: 'shdw-bio',
-    title: 'shdw_bio',
-    category: 'Web',
-    url: 'https://supeston.github.io/shdw_bio',
-    preview: 'media/work/shdw-bio.webp',
     orientation: 'landscape',
     width: 960,
     height: 600,

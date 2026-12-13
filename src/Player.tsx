@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { films, type Film } from './config'
+import { films, soundtrack, type Film } from './config'
 
 const base = import.meta.env.BASE_URL
 const asset = (path: string) => `${base}${path}`
@@ -44,7 +44,7 @@ function fadeVolume(
 }
 
 // RMS samples from the track, in playback order.
-const levels = [3,12,10,14,5,19,16,14,14,8,6,11,15,10,10,20,13,10,30,17,11,13,22,15,19,16,25,15,9,9,10,15,9,13,25,14,5,11,21,9,14,23,20,13,13,21,19,9,9,12,4,3]
+const levels = soundtrack.levels
 
 function clock(seconds: number) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00'
@@ -79,7 +79,7 @@ function Soundtrack({
   const [paused, setPaused] = useState(true)
   const [error, setError] = useState(false)
   const [time, setTime] = useState(0)
-  const [duration, setDuration] = useState(146.38)
+  const [duration, setDuration] = useState<number>(soundtrack.duration)
   function toggle() {
     const track = audio.current!
     if (track.paused) {
@@ -105,8 +105,8 @@ function Soundtrack({
       <audio
         ref={audio}
         preload="metadata"
-        src={asset('media/mine.m4a')}
-        onPause={() => setPaused(true)}
+        src={asset(soundtrack.src)}
+        onPause={() => { setPaused(true); onHoverChange(false) }}
         onPlay={() => setPaused(false)}
         onLoadedMetadata={e => setDuration(e.currentTarget.duration)}
         onTimeUpdate={e => setTime(e.currentTarget.currentTime)}
@@ -115,13 +115,13 @@ function Soundtrack({
         type="button"
         className="play grid place-items-center shrink-0"
         onClick={toggle}
-        aria-label={paused ? 'Play Wish You Were Mine' : 'Pause Wish You Were Mine'}
+        aria-label={`${paused ? 'Play' : 'Pause'} ${soundtrack.title} · ${soundtrack.version}`}
       >
         <Play paused={paused} />
       </button>
       <div className="caption">
-        <b>Wish You Were Mine</b>
-        <span>{error ? 'Audio unavailable' : 'Philip George · Sped up'}</span>
+        <b>{soundtrack.title}</b>
+        <span>{error ? 'Audio unavailable' : soundtrack.version}</span>
       </div>
       <div className="timeline relative flex items-center justify-between">
         {levels.map((value, i) => (
@@ -271,10 +271,10 @@ export function Player({
     paintPlayhead(0, next.duration, true)
     cancelFade(element)
     element.pause()
+    onFilmSwitch()
     element.src = asset(next.src)
     element.poster = asset(next.poster)
     element.load()
-    onFilmSwitch()
     fadeVolume(element, 0.01, 1, 280)
     void element.play().catch((reason: Error) => {
       if (reason.name !== 'AbortError') setError(true)
@@ -525,13 +525,13 @@ export function Player({
         >
           <span className="caption text-right">
             <b>{watching ? 'Close tape' : 'Tape'}</b>
-            <span className="timestamp">
-              {watching
-                ? 'Esc'
-                : multiple
+            {!watching && (
+              <span className="timestamp">
+                {multiple
                   ? <>{currentFilm.title} <span>{filmIndex + 1}/{films.length}</span></>
                   : clock(currentFilm.duration)}
-            </span>
+              </span>
+            )}
           </span>
           {watching ? (
             <svg width="31" height="31" viewBox="0 0 32 32" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

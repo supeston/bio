@@ -191,7 +191,6 @@ nav {
   color: #595957;
   transition: color .2s ease;
 }
-.work-close .timestamp { color: #8c8c88; font-size: 11px; }
 .work-close:active { transform: translateY(1px); }
 
 .work-list {
@@ -273,7 +272,14 @@ nav {
   color: #868682;
   transition: color .2s ease, transform .22s cubic-bezier(.2,.8,.15,1);
 }
-.work-repo svg { width: 14px; height: 14px; }
+.github-mark { width: 15px; height: 15px; }
+.work-link:has(.github-mark) {
+  grid-column: 1 / -1;
+  grid-template-columns: 28px minmax(0, 1fr) auto 26px;
+  padding-right: 0;
+}
+.work-link .github-mark { justify-self: center; }
+.work-row[data-active=true] .work-repo { color: #101010; }
 .work-repo:focus-visible { outline-offset: -2px; }
 
 .play {
@@ -314,7 +320,7 @@ nav {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
-  filter: grayscale(1) brightness(.8); transition: filter .4s ease, transform .6s ease; }
+  filter: brightness(.8); transition: filter .4s ease, transform .6s ease; }
 .thumbnail svg { position: relative; color: white; filter: drop-shadow(0 1px 4px #0008); }
 /* A single print underneath the grains. Its DOM bounds also place the
    projection in the shader, including after a device rotation. */
@@ -330,10 +336,8 @@ nav {
   width: auto;
   aspect-ratio: 3 / 4;
   object-fit: cover;
-  filter: grayscale(1) contrast(1.08) brightness(1.1);
-  mix-blend-mode: multiply;
-  mask-image: linear-gradient(to right, transparent, black 16%, black 84%, transparent),
-              linear-gradient(to bottom, transparent, black 12%, black 88%, transparent);
+  mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent),
+              linear-gradient(to bottom, transparent, black 4.5%, black 95.5%, transparent);
   mask-composite: intersect;
 }
 /* Adaptive monochrome print plate for Work previews (landscape for web/WebGL/CLI,
@@ -363,6 +367,7 @@ nav {
   width: auto;
   aspect-ratio: 9 / 19;
 }
+[data-film=true] .index-entry { visibility: hidden; }
 [data-film=true] .soundtrack, [data-film=true] .field.still { display: none; }
 [data-film=true] canvas { pointer-events: none; }
 [data-film=true] .projection { pointer-events: auto; cursor: pointer; touch-action: pinch-zoom; }
@@ -448,7 +453,7 @@ nav {
   .work-row:hover .work-link { transform: translateX(3px); }
   .work-repo:hover { color: #101010; transform: scale(1.08); }
   .play:hover { transform: scale(1.09); }
-  .film:hover .thumbnail > :is(video,img) { filter: grayscale(1) brightness(.98); transform: scale(1.08); }
+  .film:hover .thumbnail > :is(video,img) { filter: brightness(.98); transform: scale(1.08); }
   .film:hover .thumbnail-wrap.stacked::before { transform: translate(6px, -6px); border-color: rgb(16 16 16 / .42); }
   .timeline:hover i:not(.played) { background: #777; }
   .reel-step:hover { color: #101010; }
@@ -479,6 +484,7 @@ nav {
   .reel-count-compact { display: inline; }
   .reels { margin-left: 10px; }
 }
+@keyframes settle { from { opacity: 0; } to { opacity: 1; } }
 @media (max-aspect-ratio: 1/1) {
   :root { --edge: 6.5vw; --inset: 3.5svh; }
   .identity { top: 24%; left: var(--edge); width: min(84vw, 50svh); }
@@ -490,14 +496,20 @@ nav {
 
   /* Portrait Work layout: quiet top bar, living ink preview in upper stage,
      typographic index below, audio/tape footer anchored at the bottom. */
-  [data-work=true] .field {
-    width: min(116vw, 48svh);
-    left: 50%;
-    top: 26%;
+  .work-print { left: 50%; top: 60.5%; }
+  [data-work=true] :is(.field, .work-print, .projection) {
+    translate: 0 -33dvh;
   }
-  .work-print { left: 50%; top: 26%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .field, .work-print, .projection {
+      transition: translate .34s cubic-bezier(.22,.8,.21,1);
+    }
+    .work-list, main:has(.work-print[src]) .identity {
+      animation: settle .2s .18s both;
+    }
+  }
   .work-print[data-orientation=landscape] { width: min(82vw, 44svh); }
-  .work-print[data-orientation=portrait] { height: min(34svh, 74vw); }
+  .work-print[data-orientation=portrait] { height: min(30svh, 74vw); }
   .work-panel {
     position: static;
     transform: none;
@@ -529,6 +541,7 @@ nav {
   .reels { margin-left: 6px; gap: 0; }
   .reel-step { width: 28px; height: 44px; }
   .reel-count-compact { font-size: 10px; }
+  .soundtrack b { white-space: nowrap; }
   .film .caption, .soundtrack > .timestamp { display: none; }
   .caption b { font-size: 13px; }
   .caption > span { font-size: 11px; }
@@ -539,7 +552,6 @@ nav {
   .timeline i:nth-of-type(2n) { display: none; }
   .thumbnail { width: 74px; }
   .thumbnail-wrap.stacked::before { transform: translate(3px, -3px); }
-  .work-close .timestamp { display: none; }
 }
 @media (orientation: landscape) and (max-height: 680px) {
   :root { --inset: 4svh; }
@@ -576,14 +588,20 @@ nav {
   .timeline i { width: 1px; }
 }
 @media (max-width: 366px) {
-  .strip { width: 20vw; }
+  .strip { width: 17vw; margin-left: 5px; }
+  .transport .caption { margin-left: 6px; }
+  .reels { margin-left: 3px; }
+  .reel-step { width: 24px; }
+  [data-film=true] .film { min-width: 34px; }
   .timeline { width: 10vw; margin-left: 8px; }
   .timeline i:nth-of-type(4n+1) { display: none; }
   .thumbnail { width: 58px; }
+  .soundtrack b { font-size: 11px; }
   .soundtrack .caption { margin-left: 8px; }
 }
 @media (max-aspect-ratio: 1/1) and (max-height: 620px) {
   :root { --inset: 2svh; }
+  .projection { height: 47svh; }
   .identity { top: 25%; width: min(84vw, 49svh); }
   nav { margin-top: 1.3svh; }
   .index-entry { margin-top: 1svh; }
