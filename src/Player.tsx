@@ -1,6 +1,17 @@
-import { useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 
 const media = `${import.meta.env.BASE_URL}media/`
+
+function fadeIn(element: HTMLMediaElement) {
+  const start = performance.now()
+  if (element.muted || element.volume === 0) return
+  function rise(now: number) {
+    const gain = Math.min(1, Math.max(.01, (now - start) / 280))
+    element.volume = gain
+    if (gain < 1) requestAnimationFrame(rise)
+  }
+  rise(start)
+}
 
 // RMS samples from the track, in playback order.
 const levels = [3,12,10,14,5,19,16,14,14,8,6,11,15,10,10,20,13,10,30,17,11,13,22,15,19,16,25,15,9,9,10,15,9,13,25,14,5,11,21,9,14,23,20,13,13,21,19,9,9,12,4,3]
@@ -61,63 +72,135 @@ function Soundtrack({ audio }: { audio: AudioRef }) {
   )
 }
 
-type PlayerProps = { audio: AudioRef; onFilmChange: (open: boolean) => void }
+type PlayerProps = {
+  audio: AudioRef
+  video: RefObject<HTMLVideoElement | null>
+  watching: boolean
+  motion: boolean
+  onFilmChange: (open: boolean) => void
+}
 
-function Film({ audio, onFilmChange }: PlayerProps) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const video = useRef<HTMLVideoElement>(null)
+export function Player({ audio, video, watching, motion, onFilmChange }: PlayerProps) {
   const resume = useRef(false)
+  const [paused, setPaused] = useState(true)
+  const [time, setTime] = useState(0)
+  const [duration, setDuration] = useState(21.08)
+  const [error, setError] = useState(false)
+  const [waiting, setWaiting] = useState(false)
 
-  function watch() {
-    resume.current = !audio.current!.paused
-    audio.current!.pause()
-    dialog.current!.showModal()
+  const playFilm = useCallback(() => {
+    setError(false)
+    if (video.current!.error) video.current!.load()
+    void video.current!.play().catch((reason: Error) => {
+      if (reason.name !== 'AbortError') setError(true)
+    })
+  }, [video])
+
+  function enter() {
+    const track = audio.current!
+    const film = video.current!
+    resume.current = !track.paused
+    track.pause()
+    if (film.error) film.load()
+    if (film.currentTime) film.currentTime = 0
+    setTime(0)
+    fadeIn(film)
     onFilmChange(true)
-    void video.current!.play().catch((e: Error) => {
-      if (e.name !== 'AbortError') console.warn('Use the native controls to start the film', e)
-    })
+    playFilm()
   }
 
-  function close() {
-    onFilmChange(false)
+  const leave = useCallback(() => {
     video.current!.pause()
-    if (resume.current) void audio.current!.play().catch((e: Error) => {
-      if (e.name !== 'AbortError') console.warn('Unable to resume music', e)
-    })
-  }
+    onFilmChange(false)
+    if (resume.current) {
+      const track = audio.current!
+      fadeIn(track)
+      void track.play().catch((reason: Error) => {
+        if (reason.name !== 'AbortError') console.warn('Unable to resume music', reason)
+      })
+      resume.current = false
+    }
+  }, [audio, video, onFilmChange])
+
+  const toggle = useCallback(() => {
+    if (video.current!.paused) playFilm()
+    else video.current!.pause()
+  }, [video, playFilm])
+
+  useEffect(() => {
+    if (!watching) return
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') leave()
+      if (event.code === 'Space' && event.target === document.body) {
+        event.preventDefault()
+        toggle()
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [watching, leave, toggle])
 
   return (
     <>
-      <button className="film flex items-center" onClick={watch} aria-label="Watch film 0831, 21 seconds">
-        <span className="caption text-right">
-          <b>Watch film</b>
-          <span className="timestamp">00:21</span>
-        </span>
-        <span className="thumbnail relative grid place-items-center overflow-hidden">
-          <img src={`${media}0831.webp`} alt="" className="absolute inset-0 h-full w-full object-cover" />
-          <Play />
-        </span>
-      </button>
-      <dialog aria-label="0831" ref={dialog} onClose={close} onClick={e => {
-        if (e.target === e.currentTarget) dialog.current!.close()
-      }}>
-        <button className="close grid place-items-center" aria-label="Close film" onClick={() => dialog.current!.close()}>
-          <svg width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M3 3l20 20M3 23 23 3" />
-          </svg>
+      <video className="projection" ref={video} playsInline preload="none" disablePictureInPicture
+        poster={`${media}0831.webp`} src={`${media}0831.mp4`} aria-hidden={!watching}
+        aria-label="0831 — scooter by the water" onClick={toggle} onEnded={leave}
+        onLoadedMetadata={e => setDuration(e.currentTarget.duration)}
+        onTimeUpdate={e => setTime(e.currentTarget.currentTime)}
+        onSeeked={() => setWaiting(false)}
+        onWaiting={() => setWaiting(true)}
+        onPlaying={() => { setWaiting(false); setPaused(false) }}
+        onPause={() => { setPaused(true); setWaiting(false) }}
+        onError={() => { setWaiting(false); setError(true) }} />
+      <footer className="flex items-center justify-between">
+        <Soundtrack audio={audio} />
+        {watching && (
+          <div className="transport flex items-center">
+            <button className="play grid place-items-center shrink-0" onClick={toggle}
+              aria-label={paused ? 'Play film' : 'Pause film'}>
+              <Play paused={paused} />
+            </button>
+            <div className="caption">
+              <b>{error ? 'Retry film' : waiting ? 'Loading' : '0831'}</b>
+              <span className="timestamp">{clock(time)} / {clock(duration)}</span>
+            </div>
+            <div className="strip relative">
+              <picture>
+                <source media="(max-width: 650px)" srcSet={`${media}strip-compact.webp`} />
+                <img src={`${media}strip.webp`} alt="" className="w-full h-full" />
+              </picture>
+              <i style={{ left: `${time / duration * 100}%` }} />
+              <input className="inset-0 absolute h-full w-full cursor-ew-resize opacity-0"
+                type="range" aria-label="Seek in film" min="0" max={duration} value={time}
+                step="0.01" aria-valuetext={clock(time)} onChange={e => {
+                  const value = e.target.valueAsNumber
+                  video.current!.currentTime = value
+                  setTime(value)
+                }} />
+            </div>
+          </div>
+        )}
+        <button className="film flex items-center" onClick={watching ? leave : enter}
+          aria-label={watching ? 'Close film' : 'Watch film 0831, 21 seconds'}>
+          <span className="caption text-right">
+            <b>{watching ? 'Close film' : 'Watch film'}</b>
+            <span className="timestamp">{watching ? 'Esc' : '00:21'}</span>
+          </span>
+          {watching ? (
+            <svg width="31" height="31" viewBox="0 0 32 32" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="m4 4 24 24M4 28 28 4" />
+            </svg>
+          ) : (
+            <span className="thumbnail relative grid place-items-center overflow-hidden">
+              {motion ?
+                <video muted autoPlay loop playsInline disablePictureInPicture aria-hidden="true"
+                  poster={`${media}0831.webp`} src={`${media}preview.mp4`} /> :
+                <img src={`${media}0831.webp`} alt="" />}
+              <Play />
+            </span>
+          )}
         </button>
-        <video ref={video} controls playsInline preload="none" poster={`${media}0831.webp`} src={`${media}0831.mp4`}
-          aria-label="0831 — scooter by the water" onEnded={() => dialog.current!.close()} />
-      </dialog>
+      </footer>
     </>
-  )
-}
-
-export function Player({ audio, onFilmChange }: PlayerProps) {
-  return (
-    <footer className="flex items-center justify-between">
-      <Soundtrack audio={audio} />
-      <Film audio={audio} onFilmChange={onFilmChange} />
-    </footer>
   )
 }
