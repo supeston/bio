@@ -1,5 +1,6 @@
 import vertex from './grain.vert?raw'
 import fragment from './grain.frag?raw'
+import type { WorkOrientation } from './config'
 import { createScore } from './score'
 import {
   buildTargets,
@@ -8,6 +9,14 @@ import {
   targetIndex,
   type MorphTarget,
 } from './targets'
+
+export interface WorkPreviewSpec {
+  readonly url: string
+  readonly orientation: WorkOrientation
+  readonly alt: string
+  readonly width: number
+  readonly height: number
+}
 
 const counts = [840000, 515000, 312000, 190000, 105000, 58000] as const
 
@@ -24,7 +33,6 @@ function echoEnvelope(seconds: number): number {
   for (const [start, end, gain] of echoWindows) {
     if (seconds > start && seconds < end) {
       const u = (seconds - start) / (end - start)
-      // Raised plateau: ~24% rise, ~46% hold, ~30% dissolve.
       const rise = Math.min(1, u / 0.24)
       const fall = Math.min(1, (1 - u) / 0.3)
       const s = rise < fall ? rise : fall
@@ -109,7 +117,13 @@ function compile(gl: WebGL2RenderingContext) {
   }
 }
 
-export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, video: HTMLVideoElement, running: boolean) {
+export function startField(
+  canvas: HTMLCanvasElement,
+  track: HTMLAudioElement,
+  video: HTMLVideoElement,
+  workPrint: HTMLImageElement,
+  running: boolean,
+) {
   const gl = canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power' })
   if (!gl) return
   let shader = compile(gl)
@@ -118,12 +132,26 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   const score = createScore(track)
   let watching = false
   let film = 0
+  let workTone = 0
   let uploaded = -1
   let dirty = true
   let switching = false
   let switchHold = 0
   let videoFrame = 0
   let beat = 0
+
+  // Adaptive Work ink-preview state (shares TEXTURE0 & expose() with Tape mode).
+  let desiredWork: WorkPreviewSpec | null = null
+  let displayedWork: WorkPreviewSpec | null = null
+  let workSwitchHold = 0
+  let exposureOwner: 'tape' | 'work' | 'none' = 'none'
+  const decodedImages = new Map<string, HTMLImageElement>()
+  const loadingImages = new Map<string, Promise<HTMLImageElement | null>>()
+
+  // Current & target print bounds in normalized canvas space [cx, cy, w, h].
+  const currentPrint = new Float32Array([0, 0, 0.5, 0.5])
+  const targetPrint = new Float32Array([0, 0, 0.5, 0.5])
+  let printReady = false
 
   // Morph target state: [cover, telegram, github, discord]
   const morph = new Float32Array(TARGET_LAYERS)
@@ -132,6 +160,69 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   let manualTarget: MorphTarget = 'none'
   let startEchoAge = -1
   let echoedOnce = false
+
+  function loadWorkImage(url: string): Promise<HTMLImageElement | null> {
+    const cached = decodedImages.get(url)
+    if (cached) return Promise.resolve(cached)
+    const inflight = loadingImages.get(url)
+    if (inflight) return inflight
+    const promise = new Promise<HTMLImageElement | null>(resolve => {
+      const img = new Image()
+      img.decoding = 'async'
+      img.src = url
+      const finish = () => {
+        if (img.naturalWidth > 0) {
+          decodedImages.set(url, img)
+          resolve(img)
+        } else {
+          resolve(null)
+        }
+        loadingImages.delete(url)
+      }
+      if (typeof img.decode === 'function') {
+        img.decode().then(finish).catch(() => {
+          img.onload = finish
+          img.onerror = () => { loadingImages.delete(url); resolve(null) }
+        })
+      } else {
+        img.onload = finish
+        img.onerror = () => { loadingImages.delete(url); resolve(null) }
+      }
+    })
+    loadingImages.set(url, promise)
+    return promise
+  }
+
+  function measureElement(el: HTMLElement, snap: boolean) {
+    const bounds = canvas.getBoundingClientRect()
+    const print = el.getBoundingClientRect()
+    if (bounds.width <= 0 || bounds.height <= 0 || print.width <= 0 || print.height <= 0) return
+    targetPrint[0] = (print.left + print.width / 2 - bounds.left) / bounds.width - .5
+    targetPrint[1] = .5 - (print.top + print.height / 2 - bounds.top) / bounds.height
+    targetPrint[2] = print.width / bounds.width
+    targetPrint[3] = print.height / bounds.height
+    if (snap || !printReady) {
+      currentPrint.set(targetPrint)
+      printReady = true
+    }
+  }
+
+  function applyWorkDom(spec: WorkPreviewSpec) {
+    workPrint.dataset.orientation = spec.orientation
+    workPrint.width = spec.width
+    workPrint.height = spec.height
+    if (workPrint.getAttribute('src') !== spec.url) {
+      workPrint.src = spec.url
+    }
+    workPrint.alt = spec.alt
+  }
+
+  function uploadImageSource(source: TexImageSource) {
+    if (!gl || !shader) return
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D, shader.image)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source)
+  }
 
   function uploadLayer(layer: number, data: Uint16Array) {
     if (!gl || !shader) return
@@ -153,46 +244,103 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     videoFrame = video.requestVideoFrameCallback(onFrame)
   }
 
-  function updateFilm(dt: number) {
+  function updateExposure(dt: number) {
     if (!gl || !shader) return
-    const ready = watching && video.readyState >= 2
-    if (switching) {
-      switchHold = Math.max(0, switchHold - dt)
-      if (film > 0.34) film = Math.max(0.34, film - dt * 3.4)
-      if (ready && switchHold <= 0 && film <= 0.52) {
-        gl.activeTexture(gl.TEXTURE0)
-        gl.bindTexture(gl.TEXTURE_2D, shader.image)
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video)
+
+    if (watching) {
+      exposureOwner = 'tape'
+      workTone = 0
+      workPrint.style.opacity = '0'
+      const ready = video.readyState >= 2
+      if (switching) {
+        switchHold = Math.max(0, switchHold - dt)
+        if (film > 0.34) film = Math.max(0.34, film - dt * 3.4)
+        if (ready && switchHold <= 0 && film <= 0.52) {
+          uploadImageSource(video)
+          uploaded = video.currentTime
+          dirty = false
+          switching = false
+        }
+        const reveal = Math.max(0, (film - .55) / .45)
+        video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+        return
+      }
+      if (ready && (dirty || (!videoFrame && Math.abs(video.currentTime - uploaded) >= 1 / 30))) {
+        uploadImageSource(video)
         uploaded = video.currentTime
         dirty = false
-        switching = false
       }
-      const reveal = Math.max(0, (film - .55) / .45)
-      video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+      const target = uploaded >= 0 ? 1 : 0
+      const previous = film
+      film = target ? Math.min(1, film + dt * 1.25) : Math.max(0, film - dt * 1.55)
+      if (film !== previous) {
+        const reveal = Math.max(0, (film - .55) / .45)
+        video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+      }
       return
     }
-    if (ready && (dirty || (!videoFrame && Math.abs(video.currentTime - uploaded) >= 1 / 30))) {
-      gl.activeTexture(gl.TEXTURE0)
-      gl.bindTexture(gl.TEXTURE_2D, shader.image)
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video)
-      uploaded = video.currentTime
-      dirty = false
+
+    if (desiredWork || exposureOwner === 'work') {
+      video.style.opacity = '0'
+      if (desiredWork) {
+        exposureOwner = 'work'
+        workTone = 1
+        const readyImg = decodedImages.get(desiredWork.url)
+        const needsSwap = displayedWork?.url !== desiredWork.url
+
+        if (needsSwap) {
+          if (film < 0.14 || !displayedWork) {
+            if (readyImg) {
+              applyWorkDom(desiredWork)
+              measureElement(workPrint, film < 0.05)
+              uploadImageSource(readyImg)
+              displayedWork = desiredWork
+            } else {
+              film = Math.max(0, film - dt * 2.4)
+            }
+          } else {
+            workSwitchHold = Math.max(0, workSwitchHold - dt)
+            if (film > 0.30) film = Math.max(0.30, film - dt * 4.4)
+            if (readyImg && workSwitchHold <= 0 && film <= 0.50) {
+              applyWorkDom(desiredWork)
+              measureElement(workPrint, false)
+              uploadImageSource(readyImg)
+              displayedWork = desiredWork
+            }
+          }
+        } else {
+          film = Math.min(1, film + dt * 1.75)
+        }
+      } else {
+        film = Math.max(0, film - dt * 2.15)
+        if (film === 0) {
+          displayedWork = null
+          exposureOwner = 'none'
+          workTone = 0
+        }
+      }
+      const reveal = Math.max(0, (film - .52) / .48)
+      workPrint.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+      return
     }
-    const target = watching && uploaded >= 0 ? 1 : 0
-    const previous = film
-    film = target ? Math.min(1, film + dt * 1.25) : Math.max(0, film - dt * 1.55)
-    if (film !== previous) {
+
+    // Dissolving leftover Tape exposure back into the free particle sculpture.
+    workPrint.style.opacity = '0'
+    if (film > 0) {
+      film = Math.max(0, film - dt * 1.55)
       const reveal = Math.max(0, (film - .55) / .45)
       video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+      if (film === 0) exposureOwner = 'none'
     }
   }
 
   function updateMorph(dt: number) {
     const goals = [0, 0, 0, 0]
     let anyActive = false
+    const exposing = watching || desiredWork !== null || film > 0.001
 
     if (startEchoAge >= 0) {
-      if (track.paused || watching) {
+      if (track.paused || exposing) {
         startEchoAge = -1
       } else {
         startEchoAge += dt
@@ -200,7 +348,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
       }
     }
 
-    if (!watching) {
+    if (!exposing) {
       if (manualTarget !== 'none') {
         const idx = targetIndex[manualTarget]
         if (readyLayers[idx]) {
@@ -226,7 +374,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
 
     // Equal attack/decay rate across all 4 layers during active morphing keeps
     // sum(morph) == 1 across direct symbol-to-symbol switches (zero dip/snap).
-    const rate = watching ? 9.5 : anyActive ? 7.8 : 4.4
+    const rate = exposing ? 9.5 : anyActive ? 7.8 : 4.4
     const alpha = 1 - Math.exp(-dt * rate)
     for (let i = 0; i < TARGET_LAYERS; i++) {
       const next = morph[i]! + (goals[i]! - morph[i]!) * alpha
@@ -250,12 +398,13 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     const size = Math.min(Math.round(canvas.clientWidth * ratio), 2048)
     canvas.width = canvas.height = size
     gl.viewport(0, 0, size, size)
-    const bounds = canvas.getBoundingClientRect()
-    const print = video.getBoundingClientRect()
-    gl.uniform4f(shader.print,
-      (print.left + print.width / 2 - bounds.left) / bounds.width - .5,
-      .5 - (print.top + print.height / 2 - bounds.top) / bounds.height,
-      print.width / bounds.width, print.height / bounds.height)
+    if (watching) {
+      measureElement(video, true)
+    } else if (desiredWork || displayedWork) {
+      measureElement(workPrint, true)
+    } else {
+      measureElement(video, true)
+    }
     gl.uniform1f(shader.size, size)
     gl.uniform1f(shader.radius, Math.sqrt(counts[0] / count))
     draw()
@@ -270,7 +419,8 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     gl.uniform4f(shader.bands, bands[0], bands[1], bands[2], bands[3])
     gl.uniform4fv(shader.form, score.form)
     gl.uniform4fv(shader.morph, morph)
-    gl.uniform1f(shader.film, film)
+    gl.uniform4fv(shader.print, currentPrint)
+    gl.uniform2f(shader.film, film, workTone)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)
     gl.uniform3f(shader.touch, x, y, pressure)
     gl.drawArrays(gl.POINTS, 0, counts[level]!)
@@ -281,7 +431,11 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     last = now
     const dt = Math.min(elapsed * .001, .05)
     const ease = (rate: number) => 1 - Math.exp(-dt * rate)
-    if (watching || film > 0) updateFilm(dt)
+    if (watching || desiredWork !== null || film > 0) updateExposure(dt)
+    const printEase = ease(14)
+    for (let i = 0; i < 4; i++) {
+      currentPrint[i] = currentPrint[i]! + (targetPrint[i]! - currentPrint[i]!) * printEase
+    }
     if (!track.paused || score.playing > .0001) {
       score.sample(dt)
       // Keep the travelling wave locked to the kick grid, including after seeking.
@@ -347,11 +501,15 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   )
 
   track.addEventListener('play', () => {
-    if (watching) return
+    if (watching || desiredWork !== null) return
     if (track.currentTime < 6 || !echoedOnce) {
       echoedOnce = true
       startEchoAge = 0
     }
+  }, options)
+
+  video.addEventListener('seeked', () => {
+    if (watching) dirty = true
   }, options)
 
   const observer = new ResizeObserver(resize)
@@ -382,7 +540,9 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     switching = false
     uploaded = -1
     film = 0
+    exposureOwner = 'none'
     video.style.opacity = '0'
+    workPrint.style.opacity = '0'
     canvas.classList.add('lost')
     sync()
   }, options)
@@ -392,6 +552,10 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
       for (let i = 0; i < TARGET_LAYERS; i++) {
         const cached = layerCache[i]
         if (cached) uploadLayer(i, cached)
+      }
+      if (displayedWork) {
+        const cached = decodedImages.get(displayedWork.url)
+        if (cached) uploadImageSource(cached)
       }
       canvas.classList.remove('lost')
       resize()
@@ -403,12 +567,36 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     morph(target: MorphTarget) {
       manualTarget = target
     },
+    previewWork(spec: WorkPreviewSpec | null) {
+      desiredWork = spec
+      if (!spec) {
+        if (!running) workPrint.style.opacity = '0'
+        return
+      }
+      if (!running) {
+        applyWorkDom(spec)
+        workPrint.style.opacity = '1'
+        displayedWork = spec
+        return
+      }
+      if (displayedWork && displayedWork.url !== spec.url && film >= 0.14) {
+        workSwitchHold = 0.08
+      }
+      void loadWorkImage(spec.url)
+    },
+    preloadWork(urls: readonly string[]) {
+      for (const url of urls) void loadWorkImage(url)
+    },
     project(value: boolean) {
       watching = value
       switching = false
       if (videoFrame) video.cancelVideoFrameCallback(videoFrame)
       videoFrame = 0
       if (watching) {
+        desiredWork = null
+        displayedWork = null
+        workPrint.style.opacity = '0'
+        measureElement(video, true)
         dirty = true
         uploaded = -1
         if (video.requestVideoFrameCallback) videoFrame = video.requestVideoFrameCallback(onFrame)
@@ -432,12 +620,19 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
         switching = false
         morph.fill(0)
         video.style.opacity = '0'
+        if (desiredWork) {
+          applyWorkDom(desiredWork)
+          workPrint.style.opacity = '1'
+        } else {
+          workPrint.style.opacity = '0'
+        }
         draw()
       }
       sync()
     },
     dispose() {
       watching = false
+      desiredWork = null
       observer.disconnect()
       events.abort()
       cancelAnimationFrame(frame)

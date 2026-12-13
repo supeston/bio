@@ -10,7 +10,7 @@ uniform vec4 uDrive;
 uniform sampler2D uImage;
 uniform highp usampler2DArray uTargets;
 uniform vec4 uMorph;
-uniform float uFilm;
+uniform vec2 uFilm;
 uniform vec4 uPrint;
 uniform vec3 uTilt;
 uniform vec3 uTouch;
@@ -222,36 +222,41 @@ void morphInto(inout vec3 pos, inout vec2 ink, inout float size, vec4 r, vec4 k)
   size = mix(size, targetSize, arrive);
 }
 
-// A grain lands on a particular sample of the moving negative. The outer
-// emulsion comes loose first and keeps drifting beyond the image.
+// A grain lands on a particular sample of the moving negative or monochrome
+// work plate. The outer emulsion comes loose first and drifts beyond the frame.
 void expose(inout vec3 pos, inout vec2 ink, inout float size, vec4 r, vec4 k) {
   vec2 uv = r.xy;
   float luma = dot(textureLod(uImage,uv,0.).rgb,vec3(.2126,.7152,.0722));
   vec2 local = (uv-.5)*vec2(1.,-1.);
-  vec2 margin = (.5-abs(local))*vec2(.75,1.);
+  float refDim = max(uPrint.z,uPrint.w);
+  vec2 margin = (.5-abs(local))*(uPrint.zw/max(refDim,.001));
   float edge = min(margin.x,margin.y);
   float t = uTime;
+  float work = uFilm.y;
   float wind = sin(uv.y*13.+t*.78)+.58*sin(uv.x*22.-uv.y*8.-t*1.1);
-  float fray = 1.-smoothstep(.01,.19,edge+.023*wind);
+  float frayBand = mix(.19,.048,work);
+  float fray = 1.-smoothstep(.006,frayBand,edge+mix(.023,.010,work)*wind);
   float loose = fray*fray*(.2+.8*k.y*k.y);
   vec2 dest = uPrint.xy+local*uPrint.zw;
   vec2 d = dest-uTouch.xy;
   float shear = uTouch.z*exp(-120.*dot(d,d));
-  float scatter = loose*(.016+.105*k.x*k.x)+.004*shear;
+  float scatter = loose*mix(.016+.105*k.x*k.x,.009+.052*k.x*k.x,work)+.004*shear;
   float drift = wind*.8 + r.z*tau + t*.38;
   dest += vec2(cos(drift)+.83*wind, .52*sin(drift))*scatter;
   dest += shear*vec2(d.y,-d.x)*.35;
   float delay = .26*k.z + .13*uv.y;
-  float arrive = smoothstep(delay,delay+.61,uFilm);
+  float arrive = smoothstep(delay,delay+.61,uFilm.x);
   vec2 path = mix(pos.xy,dest,arrive);
   path += sin(arrive*3.14159)*vec2(.094*cos(5.*r.y+2.*k.w),.102*sin(5.*r.x+t));
   pos.xy = path;
   float pigment = 1.-smoothstep(.035,.97,luma);
-  float edges = smoothstep(-.015,.06,edge+.028*wind);
-  float density = (.027+.35*fray+.07*shear)*pow(pigment,1.35)*(.34+.66*edges);
-  density *= 1.-smoothstep(.49,.56,abs(dest.y-uPrint.y)/uPrint.w);
+  float edges = smoothstep(-.012,mix(.06,.018,work),edge+mix(.028,.012,work)*wind);
+  float density = (mix(.027,.034,work)+mix(.35,.29,work)*fray+.07*shear)*pow(pigment,1.35)*(.34+.66*edges);
+  density *= 1.-smoothstep(.49,.56,abs(dest.y-uPrint.y)/max(uPrint.w,.001));
+  density *= 1.-smoothstep(.465,.498,abs(pos.x));
+  density *= 1.-smoothstep(.465,.498,abs(pos.y));
   ink = mix(ink,vec2(.042+.12*luma,min(.94,density)*(.65+.35*r.z)),arrive);
-  size = mix(size,.00119+.00076*k.x+.0013*loose,arrive);
+  size = mix(size,mix(.00119,.00105,work)+.00076*k.x+.0013*loose,arrive);
 }
 
 void main() {
@@ -310,7 +315,7 @@ void main() {
   fade += clearance*(1.-smoothstep(-.33,-.28,pos.y));
   vec2 printInk = vec2(ink, opacity*max(0.,1.-fade)*(1.-smoothstep(.4,.495,abs(pos.x))));
   morphInto(pos,printInk,size,r,k);
-  if (uFilm > .0) expose(pos,printInk,size,r,k);
+  if (uFilm.x > .0) expose(pos,printInk,size,r,k);
   gl_PointSize = max(1., size*uSize*uRadius);
   gl_Position = vec4(2.*pos.xy,0.,1.);
   vInk = printInk;

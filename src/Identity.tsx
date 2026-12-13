@@ -1,3 +1,4 @@
+import type { RefObject } from 'react'
 import { siDiscord, siGithub, siTelegram } from 'simple-icons'
 import { profiles } from './config'
 import type { MorphTarget } from './targets'
@@ -25,7 +26,21 @@ function Wordmark() {
   )
 }
 
-export function Identity({ onTargetChange }: { onTargetChange: (target: MorphTarget) => void }) {
+type IdentityProps = {
+  onTargetChange: (target: MorphTarget) => void
+  onOpenWork: () => void
+  onPreloadWork: () => void
+  workButtonRef: RefObject<HTMLButtonElement | null>
+  projectCount: number
+}
+
+export function Identity({
+  onTargetChange,
+  onOpenWork,
+  onPreloadWork,
+  workButtonRef,
+  projectCount,
+}: IdentityProps) {
   return (
     <section className="identity">
       <Wordmark />
@@ -55,6 +70,23 @@ export function Identity({ onTargetChange }: { onTargetChange: (target: MorphTar
           )
         })}
       </nav>
+      <div className="index-entry">
+        <button
+          ref={workButtonRef}
+          type="button"
+          className="work-trigger"
+          onClick={onOpenWork}
+          onPointerEnter={e => { if (e.pointerType !== 'touch') onPreloadWork() }}
+          onFocus={onPreloadWork}
+          aria-label={`Work — ${projectCount} projects`}
+        >
+          <span className="work-trigger-label">Work</span>
+          <span className="work-trigger-count">{String(projectCount).padStart(2, '0')}</span>
+          <svg className="work-trigger-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
+            <path d="M2 8h12M9.5 3.5 14 8l-4.5 4.5" />
+          </svg>
+        </button>
+      </div>
     </section>
   )
 }

@@ -40,3 +40,103 @@ export const films: readonly Film[] = [
     stripCompact: 'media/0829-strip-compact.webp',
   },
 ] as const
+
+export type WorkOrientation = 'landscape' | 'portrait'
+
+export interface WorkProject {
+  readonly id: string
+  readonly title: string
+  readonly category: string
+  readonly url: string
+  readonly repo?: string
+  /** Relative path under public/ (e.g. 'media/work/nfcloner.webp'). Swap the file in place to update the ink preview. */
+  readonly preview: string
+  readonly orientation: WorkOrientation
+  readonly width: number
+  readonly height: number
+}
+
+export const projects: readonly WorkProject[] = [
+  {
+    id: 'poolrooms',
+    title: 'PoolRooms',
+    category: 'WebGL',
+    url: 'https://supeston.github.io/PoolRooms/',
+    repo: 'https://github.com/supeston/PoolRooms',
+    preview: 'media/work/poolrooms.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'deepcli',
+    title: 'DeepCLI',
+    category: 'CLI / Web',
+    url: 'https://supeston.github.io/DeepCLI/',
+    repo: 'https://github.com/supeston/DeepCLI',
+    preview: 'media/work/deepcli.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'raidersclub',
+    title: 'raidersclub.ru',
+    category: 'Web',
+    url: 'https://raidersclub.ru',
+    preview: 'media/work/raidersclub.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'smokers16',
+    title: 'smokers16.ru',
+    category: 'Web',
+    url: 'https://smokers16.ru',
+    preview: 'media/work/smokers16.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'dantelelabyga',
+    title: 'dantelelabyga.ru',
+    category: 'Web',
+    url: 'https://dantelelabyga.ru',
+    preview: 'media/work/dantelelabyga.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'shdw-bio',
+    title: 'shdw_bio',
+    category: 'Web',
+    url: 'https://supeston.github.io/shdw_bio',
+    preview: 'media/work/shdw-bio.webp',
+    orientation: 'landscape',
+    width: 960,
+    height: 600,
+  },
+  {
+    id: 'nfcloner',
+    title: 'NFCloner',
+    category: 'Android',
+    url: 'https://github.com/supeston/NFCloner',
+    preview: 'media/work/nfcloner.webp',
+    orientation: 'portrait',
+    width: 540,
+    height: 1140,
+  },
+  {
+    id: 'irblaster',
+    title: 'IRBlaster',
+    category: 'Android',
+    url: 'https://github.com/supeston/IRBlaster',
+    preview: 'media/work/irblaster.webp',
+    orientation: 'portrait',
+    width: 540,
+    height: 1140,
+  },
+] as const
