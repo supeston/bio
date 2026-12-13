@@ -322,11 +322,11 @@ nav {
   pointer-events: none;
   filter: brightness(.8); transition: filter .4s ease, transform .6s ease; }
 .thumbnail svg { position: relative; color: white; filter: drop-shadow(0 1px 4px #0008); }
-/* A single print underneath the grains. Its DOM bounds also place the
-   projection in the shader, including after a device rotation. */
-.projection {
+/* Stationary resting stage underneath the grains. Its DOM bounds place the
+   projection in the shader, while its two inner slots slide and scale in
+   lockstep with the outgoing/incoming WebGL particle groups. */
+.projection-stage {
   pointer-events: none;
-  opacity: 0;
   position: absolute;
   z-index: -2;
   left: 75%;
@@ -335,10 +335,35 @@ nav {
   height: min(73svh, 58vw);
   width: auto;
   aspect-ratio: 3 / 4;
-  object-fit: cover;
+}
+.projection-slot {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform-origin: center;
   mask-image: linear-gradient(to right, transparent, black 6%, black 94%, transparent),
               linear-gradient(to bottom, transparent, black 4.5%, black 95.5%, transparent);
   mask-composite: intersect;
+}
+.projection-slot[data-active=true] { z-index: 2; }
+.projection-slot[data-active=false] { z-index: 1; }
+.projection-poster,
+.projection-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.projection-video {
+  opacity: 0;
+  transition: none;
+}
+.projection-slot[data-ready=true] .projection-video {
+  opacity: 1;
+  transition: opacity 100ms ease-out;
 }
 /* Adaptive monochrome print plate for Work previews (landscape for web/WebGL/CLI,
    portrait for Android apps). Bound to the same WebGL ink-emulsion canvas. */
@@ -370,10 +395,15 @@ nav {
 [data-film=true] .index-entry { visibility: hidden; }
 [data-film=true] .soundtrack, [data-film=true] .field.still { display: none; }
 [data-film=true] canvas { pointer-events: none; }
-[data-film=true] .projection { pointer-events: auto; cursor: pointer; touch-action: pinch-zoom; }
-[data-film=true] .lost ~ .projection {
+[data-film=true] .projection-stage { pointer-events: auto; cursor: pointer; touch-action: pinch-zoom; }
+[data-film=true] .projection-slot { will-change: transform, opacity; }
+[data-film=true] .lost ~ .projection-stage .projection-slot[data-active=true] {
   opacity: 1 !important;
+  transform: none !important;
   mask-image: none;
+}
+[data-film=true] .lost ~ .projection-stage .projection-slot[data-active=false] {
+  opacity: 0 !important;
 }
 [data-preview=true] .field.still { display: none; }
 [data-preview=true] .lost ~ .work-print[src] {
@@ -490,18 +520,18 @@ nav {
   .identity { top: 24%; left: var(--edge); width: min(84vw, 50svh); }
   nav { margin-top: 2.2svh; width: min(100%, 435px); }
   .index-entry { margin-top: 1.4svh; }
-  .projection { height: min(51svh, 116vw); top: 60.5%; left: 50%; }
+  .projection-stage { height: min(51svh, 116vw); top: 60.5%; left: 50%; }
   .field { width: min(159vw, 65svh); left: 55%; top: 60.5%; }
   .social { font-size: clamp(14px, 3.4vw, 18px); gap: .45em; }
 
   /* Portrait Work layout: quiet top bar, living ink preview in upper stage,
      typographic index below, audio/tape footer anchored at the bottom. */
   .work-print { left: 50%; top: 60.5%; }
-  [data-work=true] :is(.field, .work-print, .projection) {
+  [data-work=true] :is(.field, .work-print, .projection-stage) {
     translate: 0 -33dvh;
   }
   @media (prefers-reduced-motion: no-preference) {
-    .field, .work-print, .projection {
+    .field, .work-print, .projection-stage {
       transition: translate .34s cubic-bezier(.22,.8,.21,1);
     }
     .work-list, main:has(.work-print[src]) .identity {
@@ -555,7 +585,7 @@ nav {
 }
 @media (orientation: landscape) and (max-height: 680px) {
   :root { --inset: 4svh; }
-  .projection { height: min(68svh, 58vw); top: 49%; }
+  .projection-stage { height: min(68svh, 58vw); top: 49%; }
   .field { width: min(73vw, 99svh); top: 49%; }
   .film .caption { display: none; }
   .thumbnail { width: clamp(75px, 13svh, 100px); }
@@ -564,7 +594,7 @@ nav {
 }
 @media (orientation: landscape) and (max-height: 480px) {
   :root { --inset: 3.4svh; }
-  .projection { height: 61svh; }
+  .projection-stage { height: 61svh; }
   .field { width: min(69vw, 86svh); }
   .play { width: 43px; }
   .soundtrack > .timestamp { display: none; }
@@ -601,7 +631,7 @@ nav {
 }
 @media (max-aspect-ratio: 1/1) and (max-height: 620px) {
   :root { --inset: 2svh; }
-  .projection { height: 47svh; }
+  .projection-stage { height: 47svh; }
   .identity { top: 25%; width: min(84vw, 49svh); }
   nav { margin-top: 1.3svh; }
   .index-entry { margin-top: 1svh; }
@@ -610,7 +640,15 @@ nav {
 .still { display: none; }
 .lost + .still { display: block; background: url(/media/field.webp) center/contain no-repeat; }
 @media (prefers-reduced-motion: reduce) {
-  [data-film=true] .projection { opacity: 1 !important; mask-image: none; }
+  [data-film=true] .projection-slot[data-active=true] {
+    opacity: 1 !important;
+    transform: none !important;
+    mask-image: none;
+  }
+  [data-film=true] .projection-slot[data-active=false] {
+    opacity: 0 !important;
+  }
+  .projection-slot[data-ready=true] .projection-video { transition: none; }
   [data-film=true] .field { visibility: hidden; }
   [data-preview=true] .work-print[src] { opacity: 1 !important; mask-image: none; }
   [data-preview=true] .field { visibility: hidden; }

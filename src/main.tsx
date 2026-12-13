@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { projects, type WorkProject } from './config'
-import { startField, type WorkPreviewSpec } from './field'
+import { films, projects, type WorkProject } from './config'
+import { startField, type FilmSwitchOptions, type WorkPreviewSpec } from './field'
 import { Identity } from './Identity'
 import { Player } from './Player'
 import type { MorphTarget } from './targets'
@@ -26,12 +26,19 @@ function toPreviewSpec(project: WorkProject): WorkPreviewSpec {
 function App() {
   const canvas = useRef<HTMLCanvasElement>(null)
   const audio = useRef<HTMLAudioElement>(null)
-  const video = useRef<HTMLVideoElement>(null)
+  const projectionStage = useRef<HTMLDivElement>(null)
+  const slot0Layer = useRef<HTMLDivElement>(null)
+  const slot0Poster = useRef<HTMLImageElement>(null)
+  const slot0Video = useRef<HTMLVideoElement>(null)
+  const slot1Layer = useRef<HTMLDivElement>(null)
+  const slot1Poster = useRef<HTMLImageElement>(null)
+  const slot1Video = useRef<HTMLVideoElement>(null)
   const workPrint = useRef<HTMLImageElement>(null)
   const workButton = useRef<HTMLButtonElement>(null)
   const field = useRef<ReturnType<typeof startField>>(undefined)
   const releaseTimer = useRef(0)
   const preloadedWork = useRef(false)
+  const preloadedFilms = useRef(false)
   const [supported, setSupported] = useState(true)
   const [watching, setWatching] = useState(false)
   const [workOpen, setWorkOpen] = useState(false)
@@ -44,7 +51,13 @@ function App() {
     const scene = startField(
       canvas.current!,
       audio.current!,
-      video.current!,
+      {
+        stage: projectionStage.current!,
+        slots: [
+          { layer: slot0Layer.current!, poster: slot0Poster.current!, video: slot0Video.current! },
+          { layer: slot1Layer.current!, poster: slot1Poster.current!, video: slot1Video.current! },
+        ],
+      },
       workPrint.current!,
       !reduced.matches,
     )
@@ -57,7 +70,6 @@ function App() {
     }
   }, [])
   useEffect(() => field.current?.toggle(motion), [motion])
-  useEffect(() => field.current?.project(watching), [watching])
 
   const setMorphTarget = useCallback((next: MorphTarget) => {
     window.clearTimeout(releaseTimer.current)
@@ -118,7 +130,13 @@ function App() {
     })
   }, [applyFallbackPreview])
 
-  const handleFilmChange = useCallback((open: boolean) => {
+  const handlePreloadFilms = useCallback(() => {
+    if (preloadedFilms.current) return
+    preloadedFilms.current = true
+    field.current?.preloadFilms(films.map(f => asset(f.poster)))
+  }, [])
+
+  const handleFilmChange = useCallback((open: boolean, slot?: 0 | 1, posterUrl?: string) => {
     if (open) {
       window.clearTimeout(releaseTimer.current)
       field.current?.morph('none')
@@ -128,10 +146,15 @@ function App() {
       else applyFallbackPreview(null)
     }
     setWatching(open)
+    field.current?.project(open, slot, posterUrl)
   }, [applyFallbackPreview])
 
-  const handleFilmSwitch = useCallback(() => {
-    field.current?.switchFilm()
+  const handleFilmSwitch = useCallback((options: FilmSwitchOptions) => {
+    field.current?.switchFilm(options)
+  }, [])
+
+  const isFilmSliding = useCallback(() => {
+    return field.current?.isSliding() ?? false
   }, [])
 
   return (
@@ -169,11 +192,17 @@ function App() {
       )}
       <Player
         audio={audio}
-        video={video}
+        stageRef={projectionStage}
+        slotRefs={[
+          { layer: slot0Layer, poster: slot0Poster, video: slot0Video },
+          { layer: slot1Layer, poster: slot1Poster, video: slot1Video },
+        ]}
         watching={watching}
         motion={motion && supported}
         onFilmChange={handleFilmChange}
         onFilmSwitch={handleFilmSwitch}
+        isFilmSliding={isFilmSliding}
+        onPreloadFilms={handlePreloadFilms}
         onCoverHover={active => setMorphTarget(active ? 'cover' : 'none')}
       />
     </main>

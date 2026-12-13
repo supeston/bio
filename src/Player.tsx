@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { films, soundtrack, type Film } from './config'
+import type { FilmSwitchOptions } from './field'
 
 const base = import.meta.env.BASE_URL
 const asset = (path: string) => `${base}${path}`
@@ -148,23 +149,35 @@ function Soundtrack({
   )
 }
 
+type SlotRefs = {
+  readonly layer: RefObject<HTMLDivElement | null>
+  readonly poster: RefObject<HTMLImageElement | null>
+  readonly video: RefObject<HTMLVideoElement | null>
+}
+
 type PlayerProps = {
   audio: AudioRef
-  video: RefObject<HTMLVideoElement | null>
+  stageRef: RefObject<HTMLDivElement | null>
+  slotRefs: readonly [SlotRefs, SlotRefs]
   watching: boolean
   motion: boolean
-  onFilmChange: (open: boolean) => void
-  onFilmSwitch: () => void
+  onFilmChange: (open: boolean, slot?: 0 | 1, posterUrl?: string) => void
+  onFilmSwitch: (options: FilmSwitchOptions) => void
+  isFilmSliding: () => boolean
+  onPreloadFilms: () => void
   onCoverHover: (active: boolean) => void
 }
 
 export function Player({
   audio,
-  video,
+  stageRef,
+  slotRefs,
   watching,
   motion,
   onFilmChange,
   onFilmSwitch,
+  isFilmSliding,
+  onPreloadFilms,
   onCoverHover,
 }: PlayerProps) {
   const resumeTrack = useRef(false)
@@ -179,6 +192,10 @@ export function Player({
   const scrubbingRef = useRef(false)
   const scrubValueRef = useRef(0)
   const lastClockSecRef = useRef(-1)
+  const activeSlotRef = useRef<0 | 1>(0)
+  const slotFilmIdRef = useRef<[string | null, string | null]>([null, null])
+  const filmIndexRef = useRef(0)
+  const [activeSlot, setActiveSlot] = useState<0 | 1>(0)
   const [filmIndex, setFilmIndex] = useState(0)
   const currentFilm: Film = films[filmIndex] ?? films[0]!
   const multiple = films.length > 1
@@ -186,6 +203,9 @@ export function Player({
   const [duration, setDuration] = useState(currentFilm.duration)
   const [error, setError] = useState(false)
   const [waiting, setWaiting] = useState(false)
+
+  const getSlot = useCallback((idx: 0 | 1) => slotRefs[idx], [slotRefs])
+  const getActiveVideo = useCallback(() => slotRefs[activeSlotRef.current].video.current, [slotRefs])
 
   const safeDuration = duration > 0 ? duration : currentFilm.duration
   const durationRef = useRef(safeDuration)
@@ -223,7 +243,7 @@ export function Player({
     const updateTravel = () => {
       if (!strip) return
       stripTravelRef.current = Math.max(0, strip.clientWidth - 2)
-      const el = video.current
+      const el = getActiveVideo()
       const cur = scrubbingRef.current ? scrubValueRef.current : (el?.currentTime ?? 0)
       const dur = el && Number.isFinite(el.duration) && el.duration > 0 ? el.duration : durationRef.current
       paintPlayhead(cur, dur, !scrubbingRef.current)
@@ -234,7 +254,7 @@ export function Player({
 
     let raf = 0
     const tick = () => {
-      const el = video.current
+      const el = getActiveVideo()
       if (el) {
         const dur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : durationRef.current
         const cur = scrubbingRef.current ? scrubValueRef.current : el.currentTime
@@ -247,48 +267,138 @@ export function Player({
       cancelAnimationFrame(raf)
       observer?.disconnect()
     }
-  }, [watching, video, paintPlayhead])
+  }, [watching, getActiveVideo, paintPlayhead])
 
-  const playFilm = useCallback(() => {
-    const film = video.current!
+  const markSlotReadyIfDecoded = useCallback((slotIdx: 0 | 1) => {
+    if (slotIdx !== activeSlotRef.current) return
+    const slot = getSlot(slotIdx)
+    const videoEl = slot.video.current
+    const layerEl = slot.layer.current
+    if (!videoEl || !layerEl) return
+    if (videoEl.readyState >= 2 && !videoEl.seeking && videoEl.videoWidth > 0) {
+      layerEl.dataset.ready = 'true'
+      setWaiting(false)
+    }
+  }, [getSlot])
+
+  const playFilm = useCallback((target?: HTMLVideoElement | null) => {
+    const film = target ?? getActiveVideo()
+    if (!film) return
     setError(false)
     if (film.error) film.load()
     void film.play().catch((reason: Error) => {
       if (reason.name !== 'AbortError') setError(true)
     })
-  }, [video])
+  }, [getActiveVideo])
 
-  const selectFilm = useCallback((nextIndex: number) => {
+  const selectFilm = useCallback((nextIndex: number, explicitDir?: -1 | 1) => {
+    const currentIdx = filmIndexRef.current
     const wrapped = ((nextIndex % films.length) + films.length) % films.length
-    if (wrapped === filmIndex) return
+    if (wrapped === currentIdx) return
+    const direction: -1 | 1 = explicitDir ?? (wrapped > currentIdx ? 1 : -1)
     const next = films[wrapped]!
-    const element = video.current!
+    const outSlotIdx = activeSlotRef.current
+    const inSlotIdx = (1 - outSlotIdx) as 0 | 1
+    const outSlot = getSlot(outSlotIdx)
+    const inSlot = getSlot(inSlotIdx)
+    const outVideo = outSlot.video.current!
+    const inVideo = inSlot.video.current!
+    const outLayer = outSlot.layer.current!
+    const inLayer = inSlot.layer.current!
+    const inPoster = inSlot.poster.current!
+
+    // Freeze outgoing video on its exact current frame so DOM and uTexOut match.
+    cancelFade(outVideo)
+    outVideo.pause()
+
+    const posterUrl = asset(next.poster)
+    const targetUrl = new URL(asset(next.src), window.location.href).href
+    const isReversal =
+      isFilmSliding() &&
+      slotFilmIdRef.current[inSlotIdx] === next.id &&
+      !inVideo.error &&
+      inVideo.readyState >= 2 &&
+      inVideo.videoWidth > 0 &&
+      !inVideo.ended
+
+    filmIndexRef.current = wrapped
+    activeSlotRef.current = inSlotIdx
+    setActiveSlot(inSlotIdx)
     setFilmIndex(wrapped)
     setDuration(next.duration)
     setError(false)
-    setWaiting(true)
     lastClockSecRef.current = -1
-    paintPlayhead(0, next.duration, true)
-    cancelFade(element)
-    element.pause()
-    onFilmSwitch()
-    element.src = asset(next.src)
-    element.poster = asset(next.poster)
-    element.load()
-    fadeVolume(element, 0.01, 1, 280)
-    void element.play().catch((reason: Error) => {
-      if (reason.name !== 'AbortError') setError(true)
+
+    outLayer.dataset.active = 'false'
+    inLayer.dataset.active = 'true'
+
+    if (isReversal) {
+      inLayer.dataset.ready = 'true'
+      setWaiting(false)
+      paintPlayhead(inVideo.currentTime, next.duration, true)
+      fadeVolume(inVideo, 0.01, 1, 220)
+    } else {
+      if (inPoster.getAttribute('src') !== posterUrl) {
+        inPoster.src = posterUrl
+      }
+      const alreadyLoaded =
+        slotFilmIdRef.current[inSlotIdx] === next.id &&
+        inVideo.src === targetUrl &&
+        !inVideo.error &&
+        inVideo.readyState >= 1
+
+      if (alreadyLoaded && inVideo.readyState >= 2 && inVideo.currentTime === 0 && !inVideo.seeking && inVideo.videoWidth > 0) {
+        inLayer.dataset.ready = 'true'
+        setWaiting(false)
+      } else {
+        inLayer.dataset.ready = 'false'
+        setWaiting(true)
+        if (alreadyLoaded) {
+          inVideo.currentTime = 0
+        } else {
+          inVideo.src = asset(next.src)
+          inVideo.load()
+        }
+      }
+      slotFilmIdRef.current[inSlotIdx] = next.id
+      paintPlayhead(0, next.duration, true)
+      fadeVolume(inVideo, 0.01, 1, 280)
+    }
+
+    onFilmSwitch({
+      fromSlot: outSlotIdx,
+      toSlot: inSlotIdx,
+      direction,
+      posterUrl,
+      resumeExisting: isReversal,
     })
-  }, [filmIndex, video, onFilmSwitch, paintPlayhead])
+
+    playFilm(inVideo)
+  }, [getSlot, isFilmSliding, onFilmSwitch, paintPlayhead, playFilm])
 
   const stepFilm = useCallback((delta: -1 | 1) => {
     if (films.length <= 1) return
-    selectFilm(filmIndex + delta)
-  }, [filmIndex, selectFilm])
+    selectFilm(filmIndexRef.current + delta, delta)
+  }, [selectFilm])
 
   function enter() {
+    onPreloadFilms()
     const track = audio.current!
-    const film = video.current!
+    const slotIdx = activeSlotRef.current
+    const otherIdx = (1 - slotIdx) as 0 | 1
+    const active = getSlot(slotIdx)
+    const inactive = getSlot(otherIdx)
+    const film = active.video.current!
+    const inactiveVideo = inactive.video.current!
+    const activeLayer = active.layer.current!
+    const inactiveLayer = inactive.layer.current!
+    const activePoster = active.poster.current!
+
+    cancelFade(inactiveVideo)
+    inactiveVideo.pause()
+    inactiveLayer.dataset.active = 'false'
+    activeLayer.dataset.active = 'true'
+
     const trackPlaying = !track.paused && !track.ended
     if (trackPlaying) {
       resumeTrack.current = true
@@ -300,25 +410,44 @@ export function Player({
       cancelFade(track)
     }
 
+    const posterUrl = asset(currentFilm.poster)
+    if (activePoster.getAttribute('src') !== posterUrl) {
+      activePoster.src = posterUrl
+    }
+
     const targetUrl = new URL(asset(currentFilm.src), window.location.href).href
     if (film.src !== targetUrl || film.error) {
+      activeLayer.dataset.ready = 'false'
+      setWaiting(true)
       film.src = asset(currentFilm.src)
-      film.poster = asset(currentFilm.poster)
       film.load()
-    } else if (film.currentTime) {
+    } else if (film.currentTime > 0) {
+      activeLayer.dataset.ready = 'false'
+      setWaiting(true)
       film.currentTime = 0
+    } else if (film.readyState >= 2 && film.videoWidth > 0 && !film.seeking) {
+      activeLayer.dataset.ready = 'true'
+      setWaiting(false)
+    } else {
+      activeLayer.dataset.ready = 'false'
+      setWaiting(true)
     }
+    slotFilmIdRef.current[slotIdx] = currentFilm.id
     setDuration(currentFilm.duration)
     lastClockSecRef.current = -1
     fadeVolume(film, 0.01, 1, 280)
-    onFilmChange(true)
-    playFilm()
+    onFilmChange(true, slotIdx, posterUrl)
+    playFilm(film)
   }
 
   const leave = useCallback(() => {
-    const film = video.current!
-    cancelFade(film)
-    film.pause()
+    for (const idx of [0, 1] as const) {
+      const el = slotRefs[idx].video.current
+      if (el) {
+        cancelFade(el)
+        el.pause()
+      }
+    }
     onFilmChange(false)
     if (resumeTrack.current) {
       resumeTrack.current = false
@@ -333,30 +462,33 @@ export function Player({
         if (reason.name !== 'AbortError') console.warn('Unable to resume music', reason)
       })
     }
-  }, [audio, video, onFilmChange])
+  }, [audio, slotRefs, onFilmChange])
 
   const toggle = useCallback(() => {
     if (swiped.current) {
       swiped.current = false
       return
     }
-    if (video.current!.paused) playFilm()
-    else video.current!.pause()
-  }, [video, playFilm])
+    const film = getActiveVideo()
+    if (!film) return
+    if (film.paused) playFilm(film)
+    else film.pause()
+  }, [getActiveVideo, playFilm])
 
-  // Keep the tape reel looping continuously (0831 → 0829 → 0831) while Tape
+  // Keep the tape reel looping continuously (0831 → 0829 → 0811 → 0831) while Tape
   // mode is open so the viewer is never abruptly ejected.
   const handleEnded = useCallback(() => {
     if (films.length > 1) {
-      selectFilm(filmIndex + 1)
+      selectFilm(filmIndexRef.current + 1, 1)
     } else {
-      const film = video.current!
+      const film = getActiveVideo()
+      if (!film) return
       film.currentTime = 0
       lastClockSecRef.current = -1
       paintPlayhead(0, durationRef.current, true)
-      playFilm()
+      playFilm(film)
     }
-  }, [filmIndex, selectFilm, video, playFilm, paintPlayhead])
+  }, [selectFilm, getActiveVideo, playFilm, paintPlayhead])
 
   useEffect(() => {
     if (!watching) return
@@ -365,12 +497,14 @@ export function Player({
       else if (event.code === 'Space' && event.target === document.body) {
         event.preventDefault()
         toggle()
-      } else if (multiple && event.key === 'ArrowRight' && !(event.target instanceof HTMLInputElement)) {
-        event.preventDefault()
-        stepFilm(1)
-      } else if (multiple && event.key === 'ArrowLeft' && !(event.target instanceof HTMLInputElement)) {
-        event.preventDefault()
-        stepFilm(-1)
+      } else if (multiple && !(event.target instanceof HTMLInputElement)) {
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+          event.preventDefault()
+          stepFilm(1)
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+          event.preventDefault()
+          stepFilm(-1)
+        }
       }
     }
     window.addEventListener('keydown', handleKey)
@@ -380,52 +514,97 @@ export function Player({
   useEffect(() => {
     return () => {
       if (audio.current) cancelFade(audio.current)
-      if (video.current) cancelFade(video.current)
+      for (const idx of [0, 1] as const) {
+        const el = slotRefs[idx].video.current
+        if (el) cancelFade(el)
+      }
     }
-  }, [audio, video])
+  }, [audio, slotRefs])
 
   return (
     <>
-      <video
-        className="projection"
-        ref={video}
-        width={810}
-        height={1080}
-        playsInline
-        preload="none"
-        disablePictureInPicture
-        poster={watching ? asset(currentFilm.poster) : undefined}
+      <div
+        ref={stageRef}
+        className="projection-stage"
         aria-hidden={!watching}
-        aria-label={currentFilm.description}
         onClick={toggle}
-        onEnded={handleEnded}
         onPointerDown={e => {
+          swiped.current = false
           if (e.pointerType === 'touch' && multiple) {
             swipeStart.current = { x: e.clientX, y: e.clientY }
           }
         }}
+        onPointerCancel={() => { swipeStart.current = null }}
         onPointerUp={e => {
           const start = swipeStart.current
           swipeStart.current = null
           if (!start || !multiple) return
           const dx = e.clientX - start.x
           const dy = e.clientY - start.y
-          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const portrait = matchMedia('(max-aspect-ratio: 1/1)').matches
+          if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.35) {
             swiped.current = true
             stepFilm(dx < 0 ? 1 : -1)
+          } else if (!portrait && Math.abs(dy) > 48 && Math.abs(dy) > Math.abs(dx) * 1.35) {
+            swiped.current = true
+            stepFilm(dy < 0 ? 1 : -1)
           }
         }}
-        onLoadedMetadata={e => {
-          if (Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
-            setDuration(e.currentTarget.duration)
-          }
-        }}
-        onSeeked={() => setWaiting(false)}
-        onWaiting={() => setWaiting(true)}
-        onPlaying={() => { setWaiting(false); setPaused(false) }}
-        onPause={() => { setPaused(true); setWaiting(false) }}
-        onError={() => { setWaiting(false); setError(true) }}
-      />
+      >
+        {([0, 1] as const).map(slotIdx => (
+          <div
+            key={slotIdx}
+            ref={slotRefs[slotIdx].layer}
+            className="projection-slot"
+            data-active={slotIdx === activeSlot}
+            data-ready="false"
+            aria-hidden={slotIdx !== activeSlot}
+          >
+            <img
+              ref={slotRefs[slotIdx].poster}
+              className="projection-poster"
+              width={720}
+              height={960}
+              alt=""
+              decoding="async"
+            />
+            <video
+              ref={slotRefs[slotIdx].video}
+              className="projection-video"
+              width={810}
+              height={1080}
+              playsInline
+              preload="none"
+              disablePictureInPicture
+              aria-label={slotIdx === activeSlot ? currentFilm.description : undefined}
+              onEnded={() => { if (slotIdx === activeSlotRef.current) handleEnded() }}
+              onLoadedMetadata={e => {
+                if (slotIdx === activeSlotRef.current && Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
+                  setDuration(e.currentTarget.duration)
+                }
+              }}
+              onLoadedData={() => markSlotReadyIfDecoded(slotIdx)}
+              onSeeked={() => markSlotReadyIfDecoded(slotIdx)}
+              onWaiting={() => { if (slotIdx === activeSlotRef.current) setWaiting(true) }}
+              onPlaying={() => {
+                if (slotIdx !== activeSlotRef.current) return
+                setPaused(false)
+                markSlotReadyIfDecoded(slotIdx)
+              }}
+              onPause={() => {
+                if (slotIdx !== activeSlotRef.current) return
+                setPaused(true)
+                setWaiting(false)
+              }}
+              onError={() => {
+                if (slotIdx !== activeSlotRef.current) return
+                setWaiting(false)
+                setError(true)
+              }}
+            />
+          </div>
+        ))}
+      </div>
       <footer className="flex items-center justify-between">
         <Soundtrack audio={audio} onHoverChange={onCoverHover} />
         {watching && (
@@ -468,7 +647,7 @@ export function Player({
                   const value = e.target.valueAsNumber
                   scrubValueRef.current = value
                   paintPlayhead(value, safeDuration, false)
-                  const el = video.current
+                  const el = getActiveVideo()
                   if (el) el.currentTime = value
                 }}
               />
@@ -520,6 +699,8 @@ export function Player({
         <button
           type="button"
           className="film flex items-center"
+          onPointerEnter={onPreloadFilms}
+          onFocus={onPreloadFilms}
           onClick={watching ? leave : enter}
           aria-label={watching ? 'Close tape' : `Tape — ${currentFilm.title}, ${Math.round(currentFilm.duration)} seconds`}
         >

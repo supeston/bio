@@ -9,7 +9,7 @@ async function load(url: string) {
   return new Uint8Array(await response.arrayBuffer())
 }
 
-export function createScore(track: HTMLAudioElement, video: HTMLVideoElement) {
+export function createScore(track: HTMLAudioElement, getVideo: () => HTMLVideoElement) {
   let samples: Uint8Array | undefined
   const reels = new Map<string, Uint8Array>()
   void Promise.all([
@@ -63,6 +63,7 @@ export function createScore(track: HTMLAudioElement, video: HTMLVideoElement) {
     const impulse = active ? Math.min(1, Math.max(read(4), read(3) * .42) * 1.15) : 0
     kick += (impulse - kick) * (1 - Math.exp(-dt * (impulse > kick ? 42 : 8.5)))
 
+    const video = getVideo()
     if (watching && video.currentSrc !== source) {
       source = video.currentSrc
       envelope = reels.get(source.slice(source.lastIndexOf('/') + 1))

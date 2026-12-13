@@ -10,13 +10,17 @@ uniform float uPulse;
 uniform float uGestures[7];
 uniform vec3 uStage;
 uniform sampler2D uCover;
-uniform sampler2D uPrevious;
-uniform sampler2D uImage;
+uniform sampler2D uTexOut;
+uniform sampler2D uTexIn;
 uniform highp usampler2DArray uTargets;
 uniform vec4 uMorph;
 uniform vec4 uFilm;
 uniform vec2 uBend;
 uniform vec4 uPrint;
+uniform vec4 uSlideOut;
+uniform vec4 uSlideIn;
+uniform vec4 uSlideVel;
+uniform float uSlideMix;
 uniform vec3 uTilt;
 uniform vec3 uTouch;
 out vec4 vInk;
@@ -208,53 +212,83 @@ vec2 bend(vec2 p, float phase, vec4 k) {
   return offset;
 }
 
-void expose(inout vec3 pos, inout vec4 paint, inout float size, vec2 uv, vec4 r, vec4 k) {
+void expose(inout vec3 pos, inout vec4 paint, inout float size, uint id, vec2 uv, vec4 r, vec4 k) {
   float work = uFilm.y;
-  bool waiting = uFilm.z < 0.;
-  float phase = waiting ? 1. : uFilm.z;
   float level = uFilm.w;
   float delay = .17*k.z+.1*uv.y;
   float arrive = smoothstep(delay,delay+.73,uFilm.x);
   float flight = sin(3.14159*arrive);
-  float roll = uBend.x;
-  vec3 rgb = textureLod(uImage,uv,0.).rgb;
-  if (phase < 1.) {
-    vec3 previous = textureLod(uPrevious,uv,0.).rgb;
-    float wipe = smoothstep(.08+.34*uv.y,.58+.34*uv.y,phase);
-    rgb = mix(previous,rgb,wipe);
-  }
-
   vec2 local = (uv-.5)*vec2(1.,-1.);
-  vec2 p = local*uPrint.zw;
-  vec2 margin = (.5-abs(local))*uPrint.zw/max(uPrint.z,uPrint.w);
-  float edge = min(margin.x,margin.y);
   float wind = sin(uv.y*13.+uTime*.78)+.58*sin(uv.x*22.-uv.y*8.-uTime*1.1);
-  float fray = 1.-smoothstep(-.008,mix(.079,.045,work),edge+mix(.014,.008,work)*wind);
-  float loose = fray*fray*(.2+.8*k.y*k.y);
   float drift = wind*.8+r.z*tau+uTime*.38;
   vec2 grain = vec2(cos(drift),sin(drift));
-  vec2 move = (grain+vec2(.62*wind,0.))*loose;
-  float veil = waiting ? 1. : max(flight,roll);
-  float opacity;
+
   if (work > .5) {
+    float phase = uFilm.z;
+    float roll = uBend.x;
+    vec3 rgb = textureLod(uTexIn,uv,0.).rgb;
+    if (phase < 1.) {
+      vec3 previous = textureLod(uTexOut,uv,0.).rgb;
+      float wipe = smoothstep(.08+.34*uv.y,.58+.34*uv.y,phase);
+      rgb = mix(previous,rgb,wipe);
+    }
+    vec2 p = local*uPrint.zw;
+    vec2 margin = (.5-abs(local))*uPrint.zw/max(uPrint.z,uPrint.w);
+    float edge = min(margin.x,margin.y);
+    float fray = 1.-smoothstep(-.008,.045,edge+.008*wind);
+    float loose = fray*fray*(.2+.8*k.y*k.y);
+    vec2 move = (grain+vec2(.62*wind,0.))*loose;
+    float veil = max(flight,roll);
     float light = luma(rgb);
     rgb = vec3(.032+.16*light);
-    opacity = (.038+.29*fray+.84*veil)*pow(1.-light,1.25);
+    float opacity = (.038+.29*fray+.84*veil)*pow(1.-light,1.25);
     p += move*(.008+.037*k.x*k.x);
     if (phase < .56) opacity = max(opacity,.82*(1.-light));
     if (veil > .001) p += veil*(bend(p,uBend.y,k)+grain*.018*k.z);
-  } else {
-    // The native film is completely clear in the center once the grains
-    // settle. Only the exposed edges retain pigment from each decoded frame.
-    opacity = mix(.51*fray,.92,smoothstep(.0,.58,veil));
-    if (phase < .56) opacity = .92;
-    p += move*(.012+.065*k.x*k.x+.023*level);
-    p += roll*(vec2(.08*sin(uv.y*8.+phase*4.),.1*(k.w-.5))+.042*grain);
+    pos.xy = mix(pos.xy,uPrint.xy+p,arrive);
+    pos.xy += flight*vec2(.067*cos(5.*r.y+2.*k.w),.072*sin(5.*r.x+uTime));
+    paint = mix(paint,vec4(rgb,opacity*(.69+.31*r.z)),arrive);
+    size = mix(size,.00126+.00086*k.x+.001*loose+.00068*veil,arrive);
+    return;
   }
-  pos.xy = mix(pos.xy,uPrint.xy+p,arrive);
+
+  // Tape mode: single living frame halo at rest, or dual outgoing/incoming
+  // clips flying in lockstep with their colored particle fringes during switch.
+  bool sliding = uSlideMix > .5;
+  bool incoming = !sliding || ((id & 1u) != 0u);
+  vec4 rect = sliding ? (incoming ? uSlideIn : uSlideOut) : uPrint;
+  vec2 vel = sliding ? (incoming ? uSlideVel.zw : uSlideVel.xy) : vec2(0.);
+  vec3 rgb = incoming ? textureLod(uTexIn,uv,0.).rgb : textureLod(uTexOut,uv,0.).rgb;
+
+  vec2 p = local*rect.zw;
+  vec2 margin = (.5-abs(local))*rect.zw/max(rect.z,rect.w);
+  float edge = min(margin.x,margin.y);
+  float fray = 1.-smoothstep(-.008,.079,edge+.014*wind);
+  float loose = fray*fray*(.2+.8*k.y*k.y);
+  vec2 move = (grain+vec2(.62*wind,0.))*loose;
+  float speed = length(vel);
+  float scale = rect.w / max(uPrint.w,.0001);
+
+  p += move*(.012+.065*k.x*k.x+.023*level)*scale;
+  if (speed > .0001) {
+    float inertia = (.012*fray + .046*loose)*(.45+.55*k.x);
+    vec2 perp = vec2(-vel.y,vel.x);
+    p -= vel*inertia;
+    p += perp*(loose*.014*sin(r.z*tau+uTime*3.+uv.y*9.)*min(speed,1.5));
+  }
+
+  float veil = flight;
+  float fringeAlpha = (.51 + .14*min(1.,speed*.65))*fray;
+  float opacity = mix(fringeAlpha,.92,smoothstep(.0,.58,veil));
+  // Preserve optical ink mass across the 50/50 outgoing/incoming split.
+  float densityAlpha = sliding ? 1.32 : 1.;
+  float densitySize = sliding ? 1.20 : 1.;
+  float depthFade = sliding ? (.76 + .24*clamp((scale-.85)/.15,0.,1.)) : 1.;
+
+  pos.xy = mix(pos.xy,rect.xy+p,arrive);
   pos.xy += flight*vec2(.067*cos(5.*r.y+2.*k.w),.072*sin(5.*r.x+uTime));
-  paint = mix(paint,vec4(rgb,opacity*(.69+.31*r.z)),arrive);
-  size = mix(size,.00126+.00086*k.x+.001*loose+.00068*veil,arrive);
+  paint = mix(paint,vec4(rgb,min(1.,opacity*densityAlpha*depthFade)*(.69+.31*r.z)),arrive);
+  size = mix(size,(.00126+.00086*k.x+.001*loose+.00068*veil)*densitySize*(.85+.15*scale),arrive);
 }
 
 void main() {
@@ -266,8 +300,15 @@ void main() {
   vec4 paint = vec4(0.);
   float size = 0.;
   if (uFilm.x < 1.) sculpture(pos,paint,size,uv,r,k);
-  if (uFilm.x > .0) expose(pos,paint,size,uv,r,k);
-  paint.a *= 1.-smoothstep(.46,.499,max(abs(pos.x),abs(pos.y)));
+  if (uFilm.x > .0) expose(pos,paint,size,id,uv,r,k);
+  float edgeStart = (uFilm.x > .0 && uFilm.y < .5) ? .475 : .46;
+  paint.a *= 1.-smoothstep(edgeStart,.499,max(abs(pos.x),abs(pos.y)));
+  if (uFilm.x > .0 && uFilm.y < .5 && paint.a <= .0001) {
+    gl_PointSize = 0.;
+    gl_Position = vec4(2.,2.,0.,1.);
+    vInk = vec4(0.);
+    return;
+  }
   gl_PointSize = clamp(size*uSize*uRadius,1.,14.);
   gl_Position = vec4(2.*pos.xy,0.,1.);
   vInk = paint;
