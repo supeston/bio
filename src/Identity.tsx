@@ -1,0 +1,44 @@
+import { siDiscord, siGithub, siTelegram } from 'simple-icons'
+import { profiles } from './config'
+
+const services = { Telegram: siTelegram, GitHub: siGithub, Discord: siDiscord }
+
+function Wordmark() {
+  return (
+    <h1>
+      <span className="sr-only">lilмекс</span>
+      <svg className="wordmark" viewBox="0 0 467 120" fill="currentColor" aria-hidden="true">
+        <path d="M0 0h26v120H0z" />
+        <path d="M35 0h26v24H35z M35 32h26v88H35z" />
+        <path d="M70 0h26v120H70z" />
+        <path d="M105 120V32h32l19 53 19-53h32v88h-24V70l-18 50h-18l-18-50v50z" />
+        <path fillRule="evenodd" d="M257 32c27 0 43 18 43 45v7h-61c2 11 9 17 19 17 8 0 14-3 17-9h24c-5 18-20 28-42 28-27 0-44-18-44-44 0-25 18-44 44-44Zm-18 36h36c-1-10-8-17-18-17-9 0-16 6-18 17Z" />
+        <path d="M306 32h26v34l28-34h30l-35 41 36 47h-32l-27-37v37h-26z" />
+        <path d="M467 67h-26c-1-9-7-14-15-14-11 0-17 9-17 23s6 23 17 23c8 0 14-5 15-14h26c-2 21-18 35-41 35-26 0-43-18-43-44s17-44 43-44c23 0 39 14 41 35Z" />
+      </svg>
+    </h1>
+  )
+}
+
+export function Identity() {
+  return (
+    <section className="identity">
+      <Wordmark />
+      <nav className="flex items-center justify-between" aria-label="Social profiles">
+        {(Object.keys(services) as Array<keyof typeof services>).map(name => {
+          return (
+            <a className="social" key={name} href={profiles[name]} target="_blank" rel="noopener noreferrer">
+              <svg className="service" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                <path d={services[name].path} />
+              </svg>
+              {name}
+              <svg className="arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
+                <path d="M2 14 14 2M3 2h11v11" />
+              </svg>
+            </a>
+          )
+        })}
+      </nav>
+    </section>
+  )
+}
