@@ -95,17 +95,21 @@ void freeFlow(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
     vec4 jet = random4((uint(gl_VertexID) >> 7u) + 93041u);
     float age = uEntrance;
     vec2 normal = vec2(-uImpactVel.y, uImpactVel.x);
-    float forward = .18 + 1.1*jet.z + .54*k.z;
-    float fan = (jet.x-.5)*1.16 + (k.x-.5)*(.07+.5*jet.y);
+    float forward = .10 + 1.34*jet.z + .46*k.z;
+    float fan = (jet.x-.5)*1.4 + (k.x-.5)*(.025+.45*jet.y);
     vec2 velocity = forward*uImpactVel + fan*sqrt(forward)*normal;
-    float drag = max(1., 3.35*length(uImpactVel));
+    float speed = max(.001,length(uImpactVel));
+    float drag = 2.86*speed;
     vec2 plume = velocity*((1.-exp(-drag*age))/drag);
-    plume += .017*smoothstep(.0,.23,age)*vec2(sin(31.*age+jet.y*tau),cos(24.*age+k.z*tau));
+    // A short, shared kick and rebound in stage space, confined to the ink.
+    float shock = sin(72.*age)*exp(-18.*age);
+    plume += .017*shock*(uImpactVel/speed);
+    plume += .024*smoothstep(.0,.16,age)*vec2(sin(36.*age+jet.y*tau),cos(29.*age+k.z*tau));
 
     // After free travel, a critically damped attraction takes over. Its
     // initial slope is zero, preserving the spray's incoming velocity.
-    float pull = max(0.,age-(.22+.09*jet.w))*(9.+5.*k.x);
-    float gather = 1.-(1.+pull)*exp(-pull)*(1.-smoothstep(.79,1.,age));
+    float pull = max(0.,age-(.15+.06*jet.w))*(13.+5.*k.x);
+    float gather = 1.-(1.+pull)*exp(-pull)*(1.-smoothstep(.64,.84,age));
     vec2 noise = vec2(cos(k.y*tau),sin(k.y*tau))*sqrt(k.z);
     pos.xy = mix(plume,pos.xy,gather) + .56*gather*(1.-gather)*noise;
     paint = mix(vec4(.03,.03,.03,.35+.46*r.z),paint,gather);

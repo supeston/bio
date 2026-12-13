@@ -552,7 +552,7 @@ export function startField(
     gl.uniform3f(shader.touch, x, y, pressure)
     // Launch one 256² cloud, restoring the adaptive density as it regroups.
     const count = counts[level]!
-    const density = smooth((burst - .30) / .63)
+    const density = smooth((burst - .21) / .57)
     gl.drawArrays(gl.POINTS, 0, Math.round(TARGET_POINTS + (count - TARGET_POINTS) * density))
   }
 
@@ -571,7 +571,7 @@ export function startField(
       currentPrint[i] = currentPrint[i]! + (targetPrint[i]! - currentPrint[i]!) * printEase
     }
     score.sample(dt, watching)
-    if (burst >= .26) updateMorph(ease(10))
+    if (burst >= .18) updateMorph(ease(10))
     const baseSpeed = .75 + speed * .45
     const beatTarget = score.kick
     beatEnvelope += (beatTarget - beatEnvelope) * ease(beatTarget > beatEnvelope ? 24 : 11)

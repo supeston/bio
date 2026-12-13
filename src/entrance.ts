@@ -1,11 +1,9 @@
 import type { startField } from './field'
 
 const DRAW = .95
-const LOADED_RATE = 22
+const LOADED_RATE = 38
 const LAUNCH = DRAW + Math.PI / (2 * LOADED_RATE)
-const FLIGHT = .74
-const IMPACT = LAUNCH + FLIGHT
-const GATHER = IMPACT + .26
+const CARRY = .18
 const REBOUND = .28
 
 // Exact solution of x'' + 2b x' + (b² + w²)x = 0 at frame time t.
@@ -18,7 +16,12 @@ function tension(t: number) {
   // The loaded string reaches maximum upward speed exactly at equilibrium.
   // The lighter string keeps that velocity when the dot leaves.
   if (t < LAUNCH) return Math.cos(LOADED_RATE * (t - DRAW))
-  return t < LAUNCH + .54 ? spring(t - LAUNCH, 12, 38, 0, -LOADED_RATE) : 0
+  return t < LAUNCH + .48 ? spring(t - LAUNCH, 13, 48, 0, -LOADED_RATE) : 0
+}
+
+function smoothstep(t: number) {
+  const u = Math.max(0, Math.min(1, t))
+  return u * u * (3 - 2 * u)
 }
 
 function measure(shell: HTMLElement, word: HTMLElement, glyphs: HTMLElement[]) {
@@ -38,11 +41,6 @@ function measure(shell: HTMLElement, word: HTMLElement, glyphs: HTMLElement[]) {
     }
   })
 
-  // Include the dot's tangential velocity about the i's pivot at y=60.
-  const i = letters[1]!
-  const vx = -LOADED_RATE * (i.x + .4 * mark.height * i.tilt * Math.PI / 180)
-  const vy = -LOADED_RATE * i.y
-  const speed = Math.hypot(vx, vy)
   const x = mark.width * 48 / 467
   const y = mark.height * .1
   const dx = field.left + field.width / 2 - mark.left - x
@@ -50,12 +48,19 @@ function measure(shell: HTMLElement, word: HTMLElement, glyphs: HTMLElement[]) {
   const lift = mark.top - viewport.top + y
   const right = (mark.right + viewport.right) / 2 - mark.left - x
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  const launch = `M0 0 C ${-lift * vx / vy} ${-lift}`
+  // Clear the adjacent l on the upward kick, then turn into the stage.
+  const launch = `M0 0 C ${lift * .12} ${-lift * .91}`
   path.setAttribute('d', portrait
-    ? `${launch} ${right} ${-lift} ${right} ${mark.height * .4} S ${right} ${dy * .7} ${dx} ${dy}`
-    : `${launch} ${dx * .63} ${-lift} ${dx} ${dy}`)
+    ? `${launch} ${right} ${-lift * .9} ${right} ${mark.height * .4} S ${right} ${dy * .7} ${dx} ${dy}`
+    : `${launch} ${dx * .61} ${-lift * .76} ${dx} ${dy}`)
   const length = path.getTotalLength()
-  const acceleration = 2 * (length - speed * FLIGHT) / (FLIGHT * FLIGHT)
+  // Transfer the string's peak speed to the much lighter drop. Give the
+  // smaller portrait lettering extra leverage and account for wide screens.
+  const kick = LOADED_RATE * letters[1]!.y
+  const speed = Math.max(kick * (portrait ? 5.35 : 4.35), length * 2.4)
+  const impactSpeed = 1.16 * speed
+  const flight = 2 * length / (speed + impactSpeed)
+  const acceleration = (impactSpeed - speed) / flight
 
   const links = shell.querySelectorAll<HTMLElement>('.social')
   for (let j = 1; j < links.length; j++) {
@@ -71,7 +76,10 @@ function measure(shell: HTMLElement, word: HTMLElement, glyphs: HTMLElement[]) {
   // At the first extremum the overshoot fraction is exp(-b * REBOUND).
   const gap = footer.width - player - tape
   const fraction = Math.max(.001, Math.min(.065, gap * .68 / (left + rightTravel)))
-  return { letters, path, length, speed, acceleration, left, right: rightTravel, damping: -Math.log(fraction) / REBOUND }
+  return {
+    letters, path, length, speed, acceleration, flight, diameter: mark.height * .2,
+    left, right: rightTravel, damping: -Math.log(fraction) / REBOUND,
+  }
 }
 
 type Rig = ReturnType<typeof measure>
@@ -86,14 +94,17 @@ function fly(dot: HTMLElement, rig: Rig, t: number) {
   const angle = Math.atan2(b.y - a.y, b.x - a.x)
   const vx = speed * Math.cos(angle)
   const vy = speed * Math.sin(angle)
-  const u = Math.max(0, Math.min(1, (t / FLIGHT - .3) / .4))
-  const round = u * u * (3 - 2 * u)
-  const stretch = Math.min(1, (speed - rig.speed) / 2200)
+  const round = smoothstep((t / rig.flight - .035) / .39)
+  const shutter = smoothstep(t / .075)
+  const stretch = 1 + shutter * Math.min(2, speed * .015 / rig.diameter)
+  const trail = (exposure: number, blur: number, alpha: number) =>
+    `${-vx * exposure / stretch}px ${-vy * exposure / stretch}px ${blur}px -2px rgb(16 16 16 / ${shutter * alpha})`
   dot.style.transformOrigin = 'center'
   dot.style.borderRadius = `${50 * round}%`
-  dot.style.filter = `blur(${stretch * (1 + round) * .85}px)`
-  dot.style.boxShadow = `${-vx * .005}px ${-vy * .005}px 5px -2px rgb(16 16 16 / ${round * .48})`
-  dot.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) rotate(${angle}rad) scaleX(${1 + .26 * stretch}) rotate(${-angle}rad) scaleX(${1 - round * 2 / 26})`
+  dot.style.filter = `blur(${shutter * Math.min(1.25, speed * .00038)}px)`
+  dot.style.boxShadow = `${trail(.009, 3, .48)}, ${trail(.019, 5, .23)}`
+  dot.style.transform = `translate3d(${p.x}px, ${p.y}px, 0) rotate(${angle}rad) ` +
+    `scale(${stretch}, ${1 / Math.sqrt(stretch)}) rotate(${-angle}rad) scaleX(${1 - round * 2 / 26})`
   return { vx, vy }
 }
 
@@ -129,7 +140,17 @@ export function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof sta
     const tape = shell.querySelector<HTMLElement>('.film')!
     let rig = measure(shell, word, glyphs)
     let hit = false
-    const observer = new ResizeObserver(() => { rig = measure(shell, word, glyphs) })
+    function scheduleImpact() {
+      const time = LAUNCH + rig.flight
+      shell.style.setProperty('--impact', `${time}s`)
+      shell.style.setProperty('--gather', `${time + CARRY}s`)
+      return time
+    }
+    let impact = scheduleImpact()
+    const observer = new ResizeObserver(() => {
+      rig = measure(shell, word, glyphs)
+      if (!hit) impact = scheduleImpact()
+    })
     observer.observe(shell)
     observer.observe(word)
     signal.addEventListener('abort', () => {
@@ -140,8 +161,6 @@ export function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof sta
       shell.style.removeProperty('--impact')
     }, { once: true })
 
-    shell.style.setProperty('--impact', `${IMPACT}s`)
-    shell.style.setProperty('--gather', `${GATHER}s`)
     shell.dataset.entrance = 'running'
 
     function animate(now: number) {
@@ -154,14 +173,14 @@ export function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof sta
         if (k === 1 && t < LAUNCH) dot.style.transform = transform
       })
       if (t >= LAUNCH && !hit) {
-        const velocity = fly(dot, rig, Math.min(FLIGHT, t - LAUNCH))
-        if (t >= IMPACT) {
+        const velocity = fly(dot, rig, Math.min(rig.flight, t - LAUNCH))
+        if (t >= impact) {
           hit = true
           dot.style.visibility = 'hidden'
-          scene?.startEntrance(start + IMPACT * 1000, now, velocity.vx, velocity.vy)
+          scene?.startEntrance(start + impact * 1000, now, velocity.vx, velocity.vy)
         }
       }
-      const elapsed = Math.max(0, t - GATHER)
+      const elapsed = Math.max(0, t - impact - CARRY)
       const displacement = spring(elapsed, rig.damping, Math.PI / REBOUND, 1, 0)
       player.style.transform = `translate3d(${-rig.left * displacement}px, 0, 0)`
       tape.style.transform = `translate3d(${rig.right * displacement}px, 0, 0)`
