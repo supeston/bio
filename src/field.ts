@@ -1,8 +1,39 @@
 import vertex from './grain.vert?raw'
 import fragment from './grain.frag?raw'
 import { createScore } from './score'
+import {
+  buildTargets,
+  TARGET_DIM,
+  TARGET_LAYERS,
+  targetIndex,
+  type MorphTarget,
+} from './targets'
 
 const counts = [840000, 515000, 312000, 190000, 105000, 58000] as const
+
+// Musical breather windows in Wish You Were Mine (in seconds) where the
+// album cover briefly echoes in the ink cloud before dissolving back to beats.
+const echoWindows: ReadonlyArray<readonly [number, number, number]> = [
+  [35.4, 39.2, 0.9],
+  [74.7, 79.4, 0.94],
+  [141.6, 145.6, 0.92],
+]
+
+function echoEnvelope(seconds: number): number {
+  let peak = 0
+  for (const [start, end, gain] of echoWindows) {
+    if (seconds > start && seconds < end) {
+      const u = (seconds - start) / (end - start)
+      // Raised plateau: ~24% rise, ~46% hold, ~30% dissolve.
+      const rise = Math.min(1, u / 0.24)
+      const fall = Math.min(1, (1 - u) / 0.3)
+      const s = rise < fall ? rise : fall
+      const bell = s * s * (3 - 2 * s) * gain
+      if (bell > peak) peak = bell
+    }
+  }
+  return peak
+}
 
 function compile(gl: WebGL2RenderingContext) {
   const program = gl.createProgram()
@@ -15,6 +46,12 @@ function compile(gl: WebGL2RenderingContext) {
     }
     gl.shaderSource(shader, source)
     gl.compileShader(shader)
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      console.error('Particle shader compile error', gl.getShaderInfoLog(shader))
+      gl.deleteShader(shader)
+      gl.deleteProgram(program)
+      return null
+    }
     gl.attachShader(program, shader)
     gl.deleteShader(shader)
   }
@@ -27,19 +64,37 @@ function compile(gl: WebGL2RenderingContext) {
   gl.useProgram(program)
   gl.enable(gl.BLEND)
   gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
+
   const image = gl.createTexture()
-  if (!image) {
+  const targets = gl.createTexture()
+  if (!image || !targets) {
+    if (image) gl.deleteTexture(image)
+    if (targets) gl.deleteTexture(targets)
     gl.deleteProgram(program)
     return null
   }
+
+  gl.activeTexture(gl.TEXTURE0)
   gl.bindTexture(gl.TEXTURE_2D, image)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+
+  gl.activeTexture(gl.TEXTURE1)
+  gl.bindTexture(gl.TEXTURE_2D_ARRAY, targets)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RGBA16UI, TARGET_DIM, TARGET_DIM, TARGET_LAYERS)
+
   const uniform = (name: string) => gl.getUniformLocation(program, name)
+  gl.uniform1i(uniform('uImage'), 0)
+  gl.uniform1i(uniform('uTargets'), 1)
+
   return {
-    program, image,
+    program, image, targets,
     size: uniform('uSize'),
     time: uniform('uTime'),
     radius: uniform('uRadius'),
@@ -48,6 +103,7 @@ function compile(gl: WebGL2RenderingContext) {
     drive: uniform('uDrive'),
     bands: uniform('uBands'),
     form: uniform('uForm'),
+    morph: uniform('uMorph'),
     print: uniform('uPrint'),
     film: uniform('uFilm'),
   }
@@ -64,8 +120,30 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   let film = 0
   let uploaded = -1
   let dirty = true
+  let switching = false
+  let switchHold = 0
   let videoFrame = 0
   let beat = 0
+
+  // Morph target state: [cover, telegram, github, discord]
+  const morph = new Float32Array(TARGET_LAYERS)
+  const readyLayers = new Uint8Array(TARGET_LAYERS)
+  const layerCache: Array<Uint16Array | null> = [null, null, null, null]
+  let manualTarget: MorphTarget = 'none'
+  let startEchoAge = -1
+  let echoedOnce = false
+
+  function uploadLayer(layer: number, data: Uint16Array) {
+    if (!gl || !shader) return
+    gl.activeTexture(gl.TEXTURE1)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, shader.targets)
+    gl.texSubImage3D(
+      gl.TEXTURE_2D_ARRAY, 0, 0, 0, layer,
+      TARGET_DIM, TARGET_DIM, 1,
+      gl.RGBA_INTEGER, gl.UNSIGNED_SHORT, data,
+    )
+    readyLayers[layer] = 1
+  }
 
   // Decode the native movie once. The same frame supplies the photographic
   // core in the DOM and the pigment sampled by the particle vertices.
@@ -76,9 +154,26 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   }
 
   function updateFilm(dt: number) {
-    if (!gl) return
+    if (!gl || !shader) return
     const ready = watching && video.readyState >= 2
+    if (switching) {
+      switchHold = Math.max(0, switchHold - dt)
+      if (film > 0.34) film = Math.max(0.34, film - dt * 3.4)
+      if (ready && switchHold <= 0 && film <= 0.52) {
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, shader.image)
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video)
+        uploaded = video.currentTime
+        dirty = false
+        switching = false
+      }
+      const reveal = Math.max(0, (film - .55) / .45)
+      video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+      return
+    }
     if (ready && (dirty || (!videoFrame && Math.abs(video.currentTime - uploaded) >= 1 / 30))) {
+      gl.activeTexture(gl.TEXTURE0)
+      gl.bindTexture(gl.TEXTURE_2D, shader.image)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video)
       uploaded = video.currentTime
       dirty = false
@@ -89,6 +184,53 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     if (film !== previous) {
       const reveal = Math.max(0, (film - .55) / .45)
       video.style.opacity = String(reveal * reveal * (3 - 2 * reveal))
+    }
+  }
+
+  function updateMorph(dt: number) {
+    const goals = [0, 0, 0, 0]
+    let anyActive = false
+
+    if (startEchoAge >= 0) {
+      if (track.paused || watching) {
+        startEchoAge = -1
+      } else {
+        startEchoAge += dt
+        if (startEchoAge >= 3.85) startEchoAge = -1
+      }
+    }
+
+    if (!watching) {
+      if (manualTarget !== 'none') {
+        const idx = targetIndex[manualTarget]
+        if (readyLayers[idx]) {
+          goals[idx] = 1
+          anyActive = true
+        }
+      } else if (readyLayers[0] && !track.paused && !track.ended && track.readyState >= 2) {
+        let coverAuto = echoEnvelope(track.currentTime)
+        if (startEchoAge >= 0) {
+          const u = startEchoAge / 3.85
+          const rise = Math.min(1, u / 0.22)
+          const fall = Math.min(1, (1 - u) / 0.32)
+          const s = rise < fall ? rise : fall
+          const env = s * s * (3 - 2 * s) * 0.96
+          if (env > coverAuto) coverAuto = env
+        }
+        if (coverAuto > 0.001) {
+          goals[0] = coverAuto
+          anyActive = true
+        }
+      }
+    }
+
+    // Equal attack/decay rate across all 4 layers during active morphing keeps
+    // sum(morph) == 1 across direct symbol-to-symbol switches (zero dip/snap).
+    const rate = watching ? 9.5 : anyActive ? 7.8 : 4.4
+    const alpha = 1 - Math.exp(-dt * rate)
+    for (let i = 0; i < TARGET_LAYERS; i++) {
+      const next = morph[i]! + (goals[i]! - morph[i]!) * alpha
+      morph[i] = next < 0.0002 && goals[i] === 0 ? 0 : next
     }
   }
 
@@ -127,6 +269,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     gl.uniform4f(shader.drive, playing, bands[4], bands[5], beat)
     gl.uniform4f(shader.bands, bands[0], bands[1], bands[2], bands[3])
     gl.uniform4fv(shader.form, score.form)
+    gl.uniform4fv(shader.morph, morph)
     gl.uniform1f(shader.film, film)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)
     gl.uniform3f(shader.touch, x, y, pressure)
@@ -144,6 +287,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
       // Keep the travelling wave locked to the kick grid, including after seeking.
       beat = (track.currentTime - .05) * 141 / 60
     }
+    updateMorph(dt)
     time += dt * (.75 + speed * .45 + score.flow)
     x += (targetX - x) * ease(11)
     y += (targetY - y) * ease(11)
@@ -152,13 +296,17 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     pressure += ((pressed ? 1.8 : inside ? .36 + speed : 0) - pressure) * ease(9)
     speed *= Math.exp(-dt * 4.5)
 
-    sampleTime += elapsed
-    if (++samples >= 45) {
-      if (sampleTime / samples > 19 && level < counts.length - 1) {
-        level++
-        resize()
+    // Ignore occluded-window / background timer stalls (>120ms) so tab
+    // switches never falsely downgrade desktop particle fidelity.
+    if (elapsed < 120) {
+      sampleTime += elapsed
+      if (++samples >= 45) {
+        if (sampleTime / samples > 19 && level < counts.length - 1) {
+          level++
+          resize()
+        }
+        samples = sampleTime = 0
       }
-      samples = sampleTime = 0
     }
     draw()
     frame = requestAnimationFrame(tick)
@@ -187,6 +335,25 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
 
   const events = new AbortController()
   const options = { signal: events.signal }
+
+  // Build volumetric target point clouds asynchronously in yielded slices.
+  void buildTargets(
+    `${import.meta.env.BASE_URL}media/cover.webp`,
+    (layer, data) => {
+      layerCache[layer] = data
+      uploadLayer(layer, data)
+    },
+    events.signal,
+  )
+
+  track.addEventListener('play', () => {
+    if (watching) return
+    if (track.currentTime < 6 || !echoedOnce) {
+      echoedOnce = true
+      startEchoAge = 0
+    }
+  }, options)
+
   const observer = new ResizeObserver(resize)
   observer.observe(canvas)
   observer.observe(video)
@@ -212,6 +379,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
     event.preventDefault()
     shader = null
     dirty = true
+    switching = false
     uploaded = -1
     film = 0
     video.style.opacity = '0'
@@ -221,6 +389,10 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   canvas.addEventListener('webglcontextrestored', () => {
     shader = compile(gl)
     if (shader) {
+      for (let i = 0; i < TARGET_LAYERS; i++) {
+        const cached = layerCache[i]
+        if (cached) uploadLayer(i, cached)
+      }
       canvas.classList.remove('lost')
       resize()
       sync()
@@ -228,8 +400,12 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
   }, options)
   sync()
   return {
+    morph(target: MorphTarget) {
+      manualTarget = target
+    },
     project(value: boolean) {
       watching = value
+      switching = false
       if (videoFrame) video.cancelVideoFrameCallback(videoFrame)
       videoFrame = 0
       if (watching) {
@@ -238,11 +414,23 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
         if (video.requestVideoFrameCallback) videoFrame = video.requestVideoFrameCallback(onFrame)
       }
     },
+    switchFilm() {
+      if (!watching) return
+      if (videoFrame) video.cancelVideoFrameCallback(videoFrame)
+      videoFrame = 0
+      dirty = true
+      uploaded = -1
+      switching = true
+      switchHold = 0.16
+      if (video.requestVideoFrameCallback) videoFrame = video.requestVideoFrameCallback(onFrame)
+    },
     toggle(value: boolean) {
       running = value
       if (!running) {
         inside = pressed = false
         film = 0
+        switching = false
+        morph.fill(0)
         video.style.opacity = '0'
         draw()
       }
@@ -256,6 +444,7 @@ export function startField(canvas: HTMLCanvasElement, track: HTMLAudioElement, v
       if (videoFrame) video.cancelVideoFrameCallback(videoFrame)
       if (shader) {
         gl.deleteTexture(shader.image)
+        gl.deleteTexture(shader.targets)
         gl.deleteProgram(shader.program)
       }
     },

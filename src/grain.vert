@@ -8,6 +8,8 @@ uniform vec4 uBands;
 uniform vec4 uForm;
 uniform vec4 uDrive;
 uniform sampler2D uImage;
+uniform highp usampler2DArray uTargets;
+uniform vec4 uMorph;
 uniform float uFilm;
 uniform vec4 uPrint;
 uniform vec3 uTilt;
@@ -91,6 +93,133 @@ vec3 scoreSurface(vec3 body, float a, float s, float noise, float grain, vec2 sp
   pos.xy += .004*air*noise*vec2(sin(curl),cos(curl));
   pos.x += .065*smoothstep(.30,.47,-pos.x);
   return mix(body,pos,uDrive.x);
+}
+
+// Condense grains organically into a volumetric ink target (album cover echo
+// or Telegram / GitHub / Discord marks). Direct target-to-target shifts keep
+// total weight near 1 so particles glide symbol-to-symbol with zero snaps.
+void morphInto(inout vec3 pos, inout vec2 ink, inout float size, vec4 r, vec4 k) {
+  float total = uMorph.x + uMorph.y + uMorph.z + uMorph.w;
+  if (total <= .0001) return;
+
+  ivec2 cell = ivec2(
+    clamp(int(r.y * 256.), 0, 255),
+    clamp(int(r.x * 256.), 0, 255)
+  );
+
+  vec3 accPos = vec3(0.);
+  float accTone = 0.;
+  float accEdge = 0.;
+  float invTotal = 1. / total;
+
+  if (uMorph.x > .0001) {
+    uvec4 t0 = texelFetch(uTargets, ivec3(cell, 0), 0);
+    vec3 p0 = vec3(float(t0.x)/65535. - .5, float(t0.y)/65535. - .5, float(t0.z)/65535. * .5 - .25);
+    accPos += uMorph.x * p0;
+    accTone += uMorph.x * (float(t0.w & 255u) / 255.);
+    accEdge += uMorph.x * (float((t0.w >> 8u) & 255u) / 255.);
+  }
+  if (uMorph.y > .0001) {
+    uvec4 t1 = texelFetch(uTargets, ivec3(cell, 1), 0);
+    vec3 p1 = vec3(float(t1.x)/65535. - .5, float(t1.y)/65535. - .5, float(t1.z)/65535. * .5 - .25);
+    accPos += uMorph.y * p1;
+    accTone += uMorph.y * (float(t1.w & 255u) / 255.);
+    accEdge += uMorph.y * (float((t1.w >> 8u) & 255u) / 255.);
+  }
+  if (uMorph.z > .0001) {
+    uvec4 t2 = texelFetch(uTargets, ivec3(cell, 2), 0);
+    vec3 p2 = vec3(float(t2.x)/65535. - .5, float(t2.y)/65535. - .5, float(t2.z)/65535. * .5 - .25);
+    accPos += uMorph.z * p2;
+    accTone += uMorph.z * (float(t2.w & 255u) / 255.);
+    accEdge += uMorph.z * (float((t2.w >> 8u) & 255u) / 255.);
+  }
+  if (uMorph.w > .0001) {
+    uvec4 t3 = texelFetch(uTargets, ivec3(cell, 3), 0);
+    vec3 p3 = vec3(float(t3.x)/65535. - .5, float(t3.y)/65535. - .5, float(t3.z)/65535. * .5 - .25);
+    accPos += uMorph.w * p3;
+    accTone += uMorph.w * (float(t3.w & 255u) / 255.);
+    accEdge += uMorph.w * (float((t3.w >> 8u) & 255u) / 255.);
+  }
+
+  vec3 target = accPos * invTotal;
+  float tone = accTone * invTotal;
+  float edge = accEdge * invTotal;
+  float coverShare = uMorph.x * invTotal;
+
+  float t = uTime;
+  float low = uBands.x, voice = uBands.y, air = uBands.z, hit = uBands.w;
+  float kick = uDrive.y;
+  float playing = uDrive.x;
+
+  // Gentle breathing and musical pulse keep the locked form sculptural.
+  float breath = 1. + .011 * sin(t * 1.15) + playing * (.028 * kick + .014 * low);
+  target.xy *= breath;
+  target.z *= 1. + playing * (.28 * voice + .16 * low);
+
+  float phase = r.z * tau + k.w * tau;
+  float halo = step(mix(.952, .982, coverShare), k.w);
+  float baseMicro = mix(mix(.0021, .0007, edge), mix(.00095, .00035, edge), coverShare);
+  float haloDrift = mix(.008 + .016 * r.w, .0045 + .007 * r.w, coverShare);
+  float microAmp = baseMicro
+    + halo * haloDrift
+    + playing * (.0022 * air + .0045 * hit * halo);
+  target.xy += vec2(cos(t * 1.45 + phase), sin(t * 1.25 + phase * 1.17)) * microAmp;
+  target.z += sin(t * 1.1 + r.x * 12. + k.y * tau) * mix(.0035 + .0055 * (1. - edge), .0025, coverShare);
+
+  // Ambient parallax sway plus pointer tilt reveal the sculpted Z-depth.
+  float yaw = uTilt.x * .64 + .085 * sin(t * .47);
+  float pitch = uTilt.y * .58 + .052 * cos(t * .39);
+  float roll = uTilt.z * .35 + .018 * sin(t * .31);
+  target.yz = turn(pitch) * target.yz;
+  target.xz = turn(yaw) * target.xz;
+  target.xy = turn(roll) * target.xy;
+  target.xy /= 1. - .42 * target.z;
+
+  // Keep cursor wake turbulence alive even while locked into a symbol.
+  vec2 d = target.xy - uTouch.xy;
+  float wake = exp(-80. * dot(d, d)) * uTouch.z;
+  target.xy += wake * vec2(d.y + d.x * .35, -d.x + d.y * .35) * .68;
+  target.xy += wake * (.004 + .012 * k.x) * vec2(sin(r.z * tau), cos(r.z * tau));
+
+  float clampTotal = min(1., total);
+  float delay = .22 * k.z + .09 * r.y;
+  float arrive = smoothstep(delay, delay + .69, clampTotal);
+
+  float dominant = max(max(uMorph.x, uMorph.y), max(uMorph.z, uMorph.w)) * invTotal;
+  float swapArc = clamp(1. - dominant, 0., .5) * 2.;
+  float flightArc = sin(arrive * 3.14159265);
+  vec2 delta = target.xy - pos.xy;
+  vec2 perp = vec2(-delta.y, delta.x);
+  vec2 swirl = perp * (.24 * flightArc * (k.x - .5) + .11 * flightArc * sin(r.x * tau + k.w * 4.));
+  swirl += swapArc * vec2(
+    cos(r.x * tau + t * 1.4 + k.y * 3.),
+    sin(r.x * tau + t * 1.4 + k.z * 3.)
+  ) * (.024 + .032 * k.x);
+
+  pos.xy = mix(pos.xy, target.xy, arrive) + swirl;
+  pos.z = mix(pos.z, target.z, arrive);
+
+  // High-contrast monochrome ink stippling with volumetric chiaroscuro.
+  float reliefLight = smoothstep(.01, .14, target.z) * (1. - edge * .68);
+  float iconInk = .012 + .062 * (1. - tone) + .055 * reliefLight + wake * .08;
+  float coverInk = .010 + .17 * (1. - tone) + .022 * reliefLight + wake * .08;
+  float targetInk = mix(iconInk, coverInk, coverShare);
+
+  float iconAlpha = (.46 + .44 * r.z) * (.72 + .28 * edge);
+  float coverAlpha = (.18 + .42 * r.z) * pow(tone, 1.25) * (.66 + .34 * edge);
+  float targetAlpha = mix(iconAlpha, coverAlpha, coverShare);
+  targetAlpha *= 1. - halo * .72;
+  float edgeMask = (1. - smoothstep(.43, .495, abs(pos.x))) * (1. - smoothstep(.43, .495, abs(pos.y)));
+  targetAlpha *= edgeMask;
+
+  float targetSize = mix(
+    (.00112 + .00056 * r.z * r.z) * (1. + .45 * target.z) * (1. - .18 * edge),
+    (.00084 + .00044 * r.z * r.z) * (1. + .35 * target.z) * (1. - .26 * edge),
+    coverShare
+  ) + halo * .0006;
+
+  ink = mix(ink, vec2(targetInk, min(.95, targetAlpha)), arrive);
+  size = mix(size, targetSize, arrive);
 }
 
 // A grain lands on a particular sample of the moving negative. The outer
@@ -180,6 +309,7 @@ void main() {
   float fade = smoothstep(.315,.42,abs(pos.y)) + smoothstep(.33,.43-.035*uDrive.x,-pos.x);
   fade += clearance*(1.-smoothstep(-.33,-.28,pos.y));
   vec2 printInk = vec2(ink, opacity*max(0.,1.-fade)*(1.-smoothstep(.4,.495,abs(pos.x))));
+  morphInto(pos,printInk,size,r,k);
   if (uFilm > .0) expose(pos,printInk,size,r,k);
   gl_PointSize = max(1., size*uSize*uRadius);
   gl_Position = vec4(2.*pos.xy,0.,1.);

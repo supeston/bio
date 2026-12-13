@@ -1,7 +1,12 @@
 import { siDiscord, siGithub, siTelegram } from 'simple-icons'
 import { profiles } from './config'
+import type { MorphTarget } from './targets'
 
-const services = { Telegram: siTelegram, GitHub: siGithub, Discord: siDiscord }
+const services = {
+  Telegram: { icon: siTelegram, target: 'telegram' as const },
+  GitHub: { icon: siGithub, target: 'github' as const },
+  Discord: { icon: siDiscord, target: 'discord' as const },
+}
 
 function Wordmark() {
   return (
@@ -20,16 +25,27 @@ function Wordmark() {
   )
 }
 
-export function Identity() {
+export function Identity({ onTargetChange }: { onTargetChange: (target: MorphTarget) => void }) {
   return (
     <section className="identity">
       <Wordmark />
       <nav className="flex items-center justify-between" aria-label="Social profiles">
         {(Object.keys(services) as Array<keyof typeof services>).map(name => {
+          const { icon, target } = services[name]
           return (
-            <a className="social" key={name} href={profiles[name]} target="_blank" rel="noopener noreferrer">
+            <a
+              className="social"
+              key={name}
+              href={profiles[name]}
+              target="_blank"
+              rel="noopener noreferrer"
+              onPointerEnter={e => { if (e.pointerType !== 'touch') onTargetChange(target) }}
+              onPointerLeave={e => { if (e.pointerType !== 'touch') onTargetChange('none') }}
+              onFocus={() => onTargetChange(target)}
+              onBlur={() => onTargetChange('none')}
+            >
               <svg className="service" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                <path d={services[name].path} />
+                <path d={icon.path} />
               </svg>
               {name}
               <svg className="arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">

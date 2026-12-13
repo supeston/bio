@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { startField } from './field'
 import { Identity } from './Identity'
 import { Player } from './Player'
+import type { MorphTarget } from './targets'
 import './style.css'
 
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
@@ -12,9 +13,11 @@ function App() {
   const audio = useRef<HTMLAudioElement>(null)
   const video = useRef<HTMLVideoElement>(null)
   const field = useRef<ReturnType<typeof startField>>(undefined)
+  const releaseTimer = useRef(0)
   const [supported, setSupported] = useState(true)
   const [watching, setWatching] = useState(false)
   const [motion, setMotion] = useState(!reduced.matches)
+
   useEffect(() => {
     const sync = () => setMotion(!reduced.matches)
     reduced.addEventListener('change', sync)
@@ -22,6 +25,7 @@ function App() {
     field.current = scene
     setSupported(!!scene)
     return () => {
+      window.clearTimeout(releaseTimer.current)
       reduced.removeEventListener('change', sync)
       scene?.dispose()
     }
@@ -29,18 +33,45 @@ function App() {
   useEffect(() => field.current?.toggle(motion), [motion])
   useEffect(() => field.current?.project(watching), [watching])
 
+  const setMorphTarget = useCallback((next: MorphTarget) => {
+    window.clearTimeout(releaseTimer.current)
+    if (next !== 'none') {
+      field.current?.morph(next)
+    } else {
+      // Short grace delay lets pointer glides between nav links morph
+      // symbol-to-symbol without dipping back to the free sculpture.
+      releaseTimer.current = window.setTimeout(() => {
+        field.current?.morph('none')
+      }, 95)
+    }
+  }, [])
+
+  const handleFilmChange = useCallback((open: boolean) => {
+    if (open) {
+      window.clearTimeout(releaseTimer.current)
+      field.current?.morph('none')
+    }
+    setWatching(open)
+  }, [])
+
+  const handleFilmSwitch = useCallback(() => {
+    field.current?.switchFilm()
+  }, [])
+
   return (
     <main className="relative isolate overflow-hidden" data-film={watching}>
       <canvas className={supported ? 'field' : 'field lost'} ref={canvas} aria-hidden="true" />
       <div className="field still" aria-hidden="true" />
-      <header className="flex items-center">
-        <div className="brand flex items-center">
-          <img width="45" height="30" src={`${import.meta.env.BASE_URL}mark.svg`} alt="" />
-          kryptix.fun
-        </div>
-      </header>
-      <Identity />
-      <Player audio={audio} video={video} watching={watching} motion={motion && supported} onFilmChange={setWatching} />
+      <Identity onTargetChange={setMorphTarget} />
+      <Player
+        audio={audio}
+        video={video}
+        watching={watching}
+        motion={motion && supported}
+        onFilmChange={handleFilmChange}
+        onFilmSwitch={handleFilmSwitch}
+        onCoverHover={active => setMorphTarget(active ? 'cover' : 'none')}
+      />
     </main>
   )
 }
