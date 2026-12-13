@@ -28,12 +28,22 @@ function fadeVolume(
     return
   }
   const start = performance.now()
-  element.volume = Math.min(1, Math.max(0, from))
+  const startVol = Math.min(1, Math.max(0, from))
+  const endVol = Math.min(1, Math.max(0, to))
+  element.volume = startVol
   function step(now: number) {
     const t = Math.min(1, (now - start) / durationMs)
     // Gentle ease-out perceptual curve for natural audio handoff.
     const eased = 1 - (1 - t) * (1 - t)
-    element.volume = Math.min(1, Math.max(0, from + (to - from) * eased))
+    const next = Math.min(1, Math.max(0, startVol + (endVol - startVol) * eased))
+    element.volume = next
+    // On iOS Safari `volume` is read-only (stays 1), so complete fade-outs
+    // immediately instead of letting both tracks overlap.
+    if (t > 0.1 && endVol < startVol && Math.abs(element.volume - next) > 0.05) {
+      activeFades.delete(element)
+      onDone?.()
+      return
+    }
     if (t < 1) {
       activeFades.set(element, requestAnimationFrame(step))
     } else {
@@ -182,6 +192,8 @@ export function Player({
 }: PlayerProps) {
   const resumeTrack = useRef(false)
   const savedTrackVolume = useRef(1)
+  const watchingRef = useRef(watching)
+  watchingRef.current = watching
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const swiped = useRef(false)
   const stripRef = useRef<HTMLDivElement>(null)
@@ -399,12 +411,13 @@ export function Player({
     inactiveLayer.dataset.active = 'false'
     activeLayer.dataset.active = 'true'
 
+    watchingRef.current = true
     const trackPlaying = !track.paused && !track.ended
     if (trackPlaying) {
       resumeTrack.current = true
       if (track.volume > 0.05) savedTrackVolume.current = track.volume
       fadeVolume(track, track.volume, 0.001, 160, () => {
-        track.pause()
+        if (watchingRef.current) track.pause()
       })
     } else if (!resumeTrack.current) {
       cancelFade(track)
@@ -441,6 +454,7 @@ export function Player({
   }
 
   const leave = useCallback(() => {
+    watchingRef.current = false
     for (const idx of [0, 1] as const) {
       const el = slotRefs[idx].video.current
       if (el) {
@@ -457,6 +471,10 @@ export function Player({
       const startVol = track.paused ? 0.001 : Math.min(track.volume, targetVol)
       track.volume = startVol
       void track.play().then(() => {
+        if (watchingRef.current) {
+          track.pause()
+          return
+        }
         fadeVolume(track, startVol, targetVol, 720)
       }).catch((reason: Error) => {
         if (reason.name !== 'AbortError') console.warn('Unable to resume music', reason)

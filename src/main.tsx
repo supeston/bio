@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { films, projects, type WorkProject } from './config'
 import { startField, type FilmSwitchOptions, type WorkPreviewSpec } from './field'
@@ -33,6 +33,13 @@ function App() {
   const slot1Layer = useRef<HTMLDivElement>(null)
   const slot1Poster = useRef<HTMLImageElement>(null)
   const slot1Video = useRef<HTMLVideoElement>(null)
+  const slotRefs = useMemo(
+    () => [
+      { layer: slot0Layer, poster: slot0Poster, video: slot0Video },
+      { layer: slot1Layer, poster: slot1Poster, video: slot1Video },
+    ] as const,
+    [],
+  )
   const workPrint = useRef<HTMLImageElement>(null)
   const workButton = useRef<HTMLButtonElement>(null)
   const field = useRef<ReturnType<typeof startField>>(undefined)
@@ -193,10 +200,7 @@ function App() {
       <Player
         audio={audio}
         stageRef={projectionStage}
-        slotRefs={[
-          { layer: slot0Layer, poster: slot0Poster, video: slot0Video },
-          { layer: slot1Layer, poster: slot1Poster, video: slot1Video },
-        ]}
+        slotRefs={slotRefs}
         watching={watching}
         motion={motion && supported}
         onFilmChange={handleFilmChange}
