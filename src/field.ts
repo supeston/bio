@@ -115,6 +115,7 @@ function compile(gl: WebGL2RenderingContext) {
     size: uniform('uSize'),
     viewScale: uniform('uViewScale'),
     entrance: uniform('uEntrance'),
+    impactVel: uniform('uImpactVel'),
     time: uniform('uTime'),
     coverPhase: uniform('uCoverPhase'),
     radius: uniform('uRadius'),
@@ -150,6 +151,7 @@ export function startField(
   const shell = field.parentElement!
   const portrait = matchMedia('(max-aspect-ratio: 1/1)')
   let impactTime: number | null = null
+  const impactVel = new Float32Array(2)
   let burst = running ? -1 : 1
   let activeSlot: 0 | 1 = 0
   let outgoingSlot: 0 | 1 = 1
@@ -533,6 +535,7 @@ export function startField(
     if (!gl || !shader || !printReady || burst < 0) return
     gl.clear(gl.COLOR_BUFFER_BIT)
     gl.uniform1f(shader.entrance, burst)
+    if (burst < 1) gl.uniform2fv(shader.impactVel, impactVel)
     gl.uniform1f(shader.time, time)
     gl.uniform1f(shader.coverPhase, coverPhase)
     gl.uniform1f(shader.pulse, beatEnvelope)
@@ -549,17 +552,13 @@ export function startField(
     gl.uniform3f(shader.touch, x, y, pressure)
     // Launch one 256² cloud, restoring the adaptive density as it regroups.
     const count = counts[level]!
-    const density = smooth((burst - .20) / .72)
+    const density = smooth((burst - .30) / .63)
     gl.drawArrays(gl.POINTS, 0, Math.round(TARGET_POINTS + (count - TARGET_POINTS) * density))
   }
 
   function tick(now: number) {
     if (impactTime !== null) {
-      burst = Math.min(1, (now - impactTime) / 1150)
-      if (burst < 0) {
-        frame = requestAnimationFrame(tick)
-        return
-      }
+      burst = Math.min(1, Math.max(0, (now - impactTime) / 1000))
       if (burst === 1) impactTime = null
     }
     const elapsed = last ? now - last : 16.67
@@ -572,7 +571,7 @@ export function startField(
       currentPrint[i] = currentPrint[i]! + (targetPrint[i]! - currentPrint[i]!) * printEase
     }
     score.sample(dt, watching)
-    if (burst >= .20) updateMorph(ease(10))
+    if (burst >= .26) updateMorph(ease(10))
     const baseSpeed = .75 + speed * .45
     const beatTarget = score.kick
     beatEnvelope += (beatTarget - beatEnvelope) * ease(beatTarget > beatEnvelope ? 24 : 11)
@@ -714,10 +713,13 @@ export function startField(
   }, options)
   sync()
   return {
-    startEntrance(impact: number) {
+    startEntrance(impact: number, now: number, vx: number, vy: number) {
       impactTime = impact
       resize()
-      sync()
+      // CSS px/s to artwork widths/s with the WebGL y-axis pointing up.
+      impactVel[0] = vx / fieldSize
+      impactVel[1] = -vy / fieldSize
+      if (running && shader && !document.hidden) tick(now)
     },
     finishEntrance() {
       if (burst === 1) return

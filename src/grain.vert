@@ -6,6 +6,7 @@ uniform float uCoverPhase;
 uniform float uSize;
 uniform vec2 uViewScale;
 uniform float uEntrance;
+uniform vec2 uImpactVel;
 uniform float uRadius;
 uniform vec4 uBands;
 uniform float uPulse;
@@ -89,17 +90,25 @@ void freeFlow(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
   paint = vec4(vec3(ink), opacity * max(0.,1.-fade) * (1.-smoothstep(.4,.495,abs(pos.x))));
 
   if (uEntrance < 1.) {
-    // Each spray has a fixed bearing. A damped impulse peaks near 230 ms
-    // and gives way to the moving ribbon with zero residual velocity.
+    // Symmetric variations about the incident velocity keep the plume's
+    // mean launch velocity aligned with the droplet.
     vec4 jet = random4((uint(gl_VertexID) >> 7u) + 93041u);
-    float angle = jet.x*tau + (k.y-.5)*(.014+.46*jet.y*jet.y);
-    float age = uEntrance / (.16+.08*k.x);
-    float reach = (.18+.31*jet.z)*sqrt(k.z)*age*exp(1.-age);
-    vec2 blast = reach*vec2(cos(angle),sin(angle));
-    float gather = smoothstep(.16+.08*k.x,.83+.17*r.w,uEntrance);
-    gather *= 2.-gather;
-    pos.xy = mix(blast,pos.xy,gather);
-    paint = mix(vec4(.03,.03,.03,.42+.48*r.z),paint,gather);
+    float age = uEntrance;
+    vec2 normal = vec2(-uImpactVel.y, uImpactVel.x);
+    float forward = .18 + 1.1*jet.z + .54*k.z;
+    float fan = (jet.x-.5)*1.16 + (k.x-.5)*(.07+.5*jet.y);
+    vec2 velocity = forward*uImpactVel + fan*sqrt(forward)*normal;
+    float drag = max(1., 3.35*length(uImpactVel));
+    vec2 plume = velocity*((1.-exp(-drag*age))/drag);
+    plume += .017*smoothstep(.0,.23,age)*vec2(sin(31.*age+jet.y*tau),cos(24.*age+k.z*tau));
+
+    // After free travel, a critically damped attraction takes over. Its
+    // initial slope is zero, preserving the spray's incoming velocity.
+    float pull = max(0.,age-(.22+.09*jet.w))*(9.+5.*k.x);
+    float gather = 1.-(1.+pull)*exp(-pull)*(1.-smoothstep(.79,1.,age));
+    vec2 noise = vec2(cos(k.y*tau),sin(k.y*tau))*sqrt(k.z);
+    pos.xy = mix(plume,pos.xy,gather) + .56*gather*(1.-gather)*noise;
+    paint = mix(vec4(.03,.03,.03,.35+.46*r.z),paint,gather);
     size = mix(.001+.0011*r.z*r.z,size,gather);
   }
 }

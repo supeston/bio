@@ -9,20 +9,32 @@ const services = {
   Discord: { path: siDiscord.path, viewBox: '0 0 24 24', target: 'discord' },
 } as const
 
+// All seven layers share the original viewBox, so kerning never depends
+// on rounding seven independent CSS widths.
+const letters = [
+  { center: 13, path: 'M0 0h26v120H0z' },
+  { center: 48, path: 'M35 32h26v88H35z' },
+  { center: 83, path: 'M70 0h26v120H70z' },
+  { center: 156, path: 'M105 120V32h32l19 53 19-53h32v88h-24V70l-18 50h-18l-18-50v50z' },
+  { center: 256.5, path: 'M257 32c27 0 43 18 43 45v7h-61c2 11 9 17 19 17 8 0 14-3 17-9h24c-5 18-20 28-42 28-27 0-44-18-44-44 0-25 18-44 44-44Zm-18 36h36c-1-10-8-17-18-17-9 0-16 6-18 17Z' },
+  { center: 348.5, path: 'M306 32h26v34l28-34h30l-35 41 36 47h-32l-27-37v37h-26z' },
+  { center: 425, path: 'M467 67h-26c-1-9-7-14-15-14-11 0-17 9-17 23s6 23 17 23c8 0 14-5 15-14h26c-2 21-18 35-41 35-26 0-43-18-43-44s17-44 43-44c23 0 39 14 41 35Z' },
+]
+
 function Wordmark() {
   return (
     <h1>
       <span className="sr-only">lilмекс</span>
-      <svg className="wordmark" viewBox="0 0 467 120" fill="currentColor" aria-hidden="true">
-        <path d="M0 0h26v120H0z" />
-        <path d="M35 32h26v88H35z" />
-        <path d="M70 0h26v120H70z" />
-        <path d="M105 120V32h32l19 53 19-53h32v88h-24V70l-18 50h-18l-18-50v50z" />
-        <path fillRule="evenodd" d="M257 32c27 0 43 18 43 45v7h-61c2 11 9 17 19 17 8 0 14-3 17-9h24c-5 18-20 28-42 28-27 0-44-18-44-44 0-25 18-44 44-44Zm-18 36h36c-1-10-8-17-18-17-9 0-16 6-18 17Z" />
-        <path d="M306 32h26v34l28-34h30l-35 41 36 47h-32l-27-37v37h-26z" />
-        <path d="M467 67h-26c-1-9-7-14-15-14-11 0-17 9-17 23s6 23 17 23c8 0 14-5 15-14h26c-2 21-18 35-41 35-26 0-43-18-43-44s17-44 43-44c23 0 39 14 41 35Z" />
-      </svg>
-      <span className="ink-dot" aria-hidden="true" />
+      <span className="wordmark" aria-hidden="true">
+        {letters.map(({ center, path }) => (
+          <span key={center} className="glyph" style={{ transformOrigin: `${center / 467 * 100}% 50%` }}>
+            <svg viewBox="0 0 467 120" fill="currentColor">
+              <path d={path} fillRule="evenodd" />
+            </svg>
+          </span>
+        ))}
+        <span className="ink-dot" />
+      </span>
     </h1>
   )
 }
