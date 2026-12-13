@@ -15,6 +15,11 @@ Use Node 24 and run `npm ci`, then `npm run dev`. Run `npm run build` to type-ch
 
 ## Publishing
 
-Push to `main` to deploy via [GitHub Pages](.github/workflows/deploy.yml). The Vite base is `/` for the custom domain. Keep the Pages custom domain in sync with [public/CNAME](public/CNAME).
+Push to `main` to update both GitHub Pages sites from the same commit.
+
+- [supeston.github.io/bio/](https://supeston.github.io/bio/) uses the [project workflow](.github/workflows/deploy.yml) with the Vite base `/bio/`. It excludes `CNAME` from the published files. Leave the custom domain field empty in this repository.
+- [kryptix.fun](https://kryptix.fun) uses the default Vite base `/` and [public/CNAME](public/CNAME). The workflow pins the source commit in [supeston/bio-domain](https://github.com/supeston/bio-domain), which builds and deploys that revision independently. The Actions secret `BIO_DOMAIN_DEPLOY_KEY` holds the private half of a deploy key scoped to that repository.
+
+To preview the project path, run `npm run build -- --base=/bio/` followed by `npm run preview -- --base=/bio/`.
 
 Manrope and IBM Plex Mono are bundled with their SIL Open Font License notices in [public/fonts](public/fonts). Brand marks come from Simple Icons. Media rights remain with their respective owners.

@@ -27,10 +27,35 @@ jobs:
           cache: npm
       - uses: actions/configure-pages@v6
       - run: npm ci
-      - run: npm run build
+      - name: Build for supeston.github.io/bio/
+        run: |
+          npm run build -- --base=/bio/
+          unlink dist/CNAME
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+  publish-domain-revision:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: supeston/bio-domain
+          ref: main
+          ssh-key: ${{ secrets.BIO_DOMAIN_DEPLOY_KEY }}
+      - name: Pin kryptix.fun to the same source commit
+        run: |
+          printf '%s\n' "$GITHUB_SHA" > source.sha
+          git add source.sha
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "Deploy supeston/bio@${GITHUB_SHA}"
+          git push origin HEAD:main
 
   deploy:
     needs: build

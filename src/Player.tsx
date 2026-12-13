@@ -1,5 +1,7 @@
 import { useRef, useState, type RefObject } from 'react'
 
+const media = `${import.meta.env.BASE_URL}media/`
+
 // RMS samples from the track, in playback order.
 const levels = [3,12,10,14,5,19,16,14,14,8,6,11,15,10,10,20,13,10,30,17,11,13,22,15,19,16,25,15,9,9,10,15,9,13,25,14,5,11,21,9,14,23,20,13,13,21,19,9,9,12,4,3]
 
@@ -31,7 +33,7 @@ function Soundtrack({ audio }: { audio: AudioRef }) {
   }
   return (
     <div className="soundtrack flex items-center">
-      <audio ref={audio} preload="metadata" src="/media/mine.m4a" onPause={() => setPaused(true)}
+      <audio ref={audio} preload="metadata" src={`${media}mine.m4a`} onPause={() => setPaused(true)}
         onPlay={() => setPaused(false)} onLoadedMetadata={e => setDuration(e.currentTarget.duration)}
         onTimeUpdate={e => setTime(e.currentTarget.currentTime)} />
       <button className="play grid place-items-center shrink-0" onClick={toggle}
@@ -92,7 +94,7 @@ function Film({ audio, onFilmChange }: PlayerProps) {
           <span className="timestamp">00:21</span>
         </span>
         <span className="thumbnail relative grid place-items-center overflow-hidden">
-          <img src="/media/0831.webp" alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <img src={`${media}0831.webp`} alt="" className="absolute inset-0 h-full w-full object-cover" />
           <Play />
         </span>
       </button>
@@ -104,7 +106,7 @@ function Film({ audio, onFilmChange }: PlayerProps) {
             <path d="M3 3l20 20M3 23 23 3" />
           </svg>
         </button>
-        <video ref={video} controls playsInline preload="none" poster="/media/0831.webp" src="/media/0831.mp4"
+        <video ref={video} controls playsInline preload="none" poster={`${media}0831.webp`} src={`${media}0831.mp4`}
           aria-label="0831 — scooter by the water" onEnded={() => dialog.current!.close()} />
       </dialog>
     </>

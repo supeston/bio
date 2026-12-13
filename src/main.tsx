@@ -51,7 +51,7 @@ function App() {
       <div className="field still" aria-hidden="true" />
       <header className="flex items-center justify-between">
         <div className="brand flex items-center">
-          <img width="45" height="30" src="/mark.svg" alt="" />
+          <img width="45" height="30" src={`${import.meta.env.BASE_URL}mark.svg`} alt="" />
           kryptix.fun
         </div>
         <div className="tools flex items-center">
