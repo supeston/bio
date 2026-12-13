@@ -48,6 +48,17 @@ export const films: readonly Film[] = [
     strip: 'media/0829-strip.webp',
     stripCompact: 'media/0829-strip-compact.webp',
   },
+  {
+    id: '0811',
+    title: '0811',
+    description: '0811 — scooters and pitbike',
+    duration: 20.43,
+    src: 'media/0811.mp4',
+    poster: 'media/0811.webp',
+    preview: 'media/0811-preview.mp4',
+    strip: 'media/0811-strip.webp',
+    stripCompact: 'media/0811-strip-compact.webp',
+  },
 ] as const
 
 export type WorkOrientation = 'landscape' | 'portrait'

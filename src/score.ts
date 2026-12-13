@@ -1,6 +1,7 @@
 import scoreUrl from './score.bin?url'
 import reel0831 from './0831.bin?url'
 import reel0829 from './0829.bin?url'
+import reel0811 from './0811.bin?url'
 
 async function load(url: string) {
   const response = await fetch(url)
@@ -15,6 +16,7 @@ export function createScore(track: HTMLAudioElement, video: HTMLVideoElement) {
     load(scoreUrl).then(bytes => { samples = bytes }),
     load(reel0831).then(bytes => reels.set('0831.mp4', bytes)),
     load(reel0829).then(bytes => reels.set('0829.mp4', bytes)),
+    load(reel0811).then(bytes => reels.set('0811.mp4', bytes)),
   ]).catch(reason => console.warn('Spectral controls unavailable', reason))
 
   const bands = new Float32Array(4)
