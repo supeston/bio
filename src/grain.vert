@@ -5,7 +5,7 @@ uniform float uTime;
 uniform float uCoverPhase;
 uniform float uSize;
 uniform vec2 uViewScale;
-uniform vec2 uEntrance;
+uniform float uEntrance;
 uniform float uRadius;
 uniform vec4 uBands;
 uniform float uPulse;
@@ -88,13 +88,19 @@ void freeFlow(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
   float fade = smoothstep(.315,.42,abs(pos.y)) + smoothstep(.33,.43,-pos.x);
   paint = vec4(vec3(ink), opacity * max(0.,1.-fade) * (1.-smoothstep(.4,.495,abs(pos.x))));
 
-  if (uEntrance.x < 1.) {
-    float open = uEntrance.x;
-    float angle = tau*k.y;
-    float radius = sqrt(k.z)*uEntrance.y*(1.+.09*sin(3.*angle)+.06*cos(5.*angle));
-    vec2 drop = uPrint.xy + radius*vec2(cos(angle),sin(angle));
-    pos.xy = mix(drop,turn((1.-open)*(1.1+.6*r.z))*pos.xy,open);
-    size *= mix(.58,1.,open);
+  if (uEntrance < 1.) {
+    // Each spray has a fixed bearing. A damped impulse peaks near 230 ms
+    // and gives way to the moving ribbon with zero residual velocity.
+    vec4 jet = random4((uint(gl_VertexID) >> 7u) + 93041u);
+    float angle = jet.x*tau + (k.y-.5)*(.014+.46*jet.y*jet.y);
+    float age = uEntrance / (.16+.08*k.x);
+    float reach = (.18+.31*jet.z)*sqrt(k.z)*age*exp(1.-age);
+    vec2 blast = reach*vec2(cos(angle),sin(angle));
+    float gather = smoothstep(.16+.08*k.x,.83+.17*r.w,uEntrance);
+    gather *= 2.-gather;
+    pos.xy = mix(blast,pos.xy,gather);
+    paint = mix(vec4(.03,.03,.03,.42+.48*r.z),paint,gather);
+    size = mix(.001+.0011*r.z*r.z,size,gather);
   }
 }
 

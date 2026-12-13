@@ -6,6 +6,7 @@ import {
   buildTargets,
   TARGET_DIM,
   TARGET_LAYERS,
+  TARGET_POINTS,
   targetIndex,
   type MorphTarget,
 } from './targets'
@@ -148,8 +149,8 @@ export function startField(
   const field = canvas.parentElement!
   const shell = field.parentElement!
   const portrait = matchMedia('(max-aspect-ratio: 1/1)')
-  let entranceStart: number | null = null
-  let unfold = running ? 0 : 1
+  let impactTime: number | null = null
+  let burst = running ? -1 : 1
   let activeSlot: 0 | 1 = 0
   let outgoingSlot: 0 | 1 = 1
   const score = createScore(track, () => projection.slots[activeSlot].video)
@@ -506,7 +507,6 @@ export function startField(
 
   function resize() {
     if (!shader || !gl) return
-    const count = counts[level]!
     const bounds = canvas.getBoundingClientRect()
     if (!bounds.width || !bounds.height) return
     const ratio = Math.min(
@@ -525,14 +525,14 @@ export function startField(
     gl.uniform3f(shader.stage, offset, portrait.matches ? -.012 : .025, span)
     gl.uniform2f(shader.viewScale, fieldSize / bounds.width, fieldSize / bounds.height)
     gl.uniform1f(shader.size, fieldSize * ratio)
-    gl.uniform1f(shader.radius, Math.sqrt(counts[0] / count))
+    gl.uniform1f(shader.radius, Math.sqrt(counts[0] / counts[level]!))
     draw()
   }
 
   function draw() {
-    if (!gl || !shader || !printReady || (!unfold && entranceStart === null)) return
+    if (!gl || !shader || !printReady || burst < 0) return
     gl.clear(gl.COLOR_BUFFER_BIT)
-    gl.uniform2f(shader.entrance, unfold, 35 / fieldSize)
+    gl.uniform1f(shader.entrance, burst)
     gl.uniform1f(shader.time, time)
     gl.uniform1f(shader.coverPhase, coverPhase)
     gl.uniform1f(shader.pulse, beatEnvelope)
@@ -547,17 +547,20 @@ export function startField(
     gl.uniform2f(shader.bend, bend, bendPhase)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)
     gl.uniform3f(shader.touch, x, y, pressure)
-    // Grow the particle budget with the exposed area instead of drawing the
-    // entire ribbon into a 35px droplet on the first frame.
+    // Launch one 256² cloud, restoring the adaptive density as it regroups.
     const count = counts[level]!
-    gl.drawArrays(gl.POINTS, 0, Math.round(6000 + (count - 6000) * unfold * unfold))
+    const density = smooth((burst - .20) / .72)
+    gl.drawArrays(gl.POINTS, 0, Math.round(TARGET_POINTS + (count - TARGET_POINTS) * density))
   }
 
   function tick(now: number) {
-    if (entranceStart !== null) {
-      const t = Math.min(1, (now - entranceStart) / 1050)
-      unfold = 1 - (1 - t) ** 2 * (1 + .6 * t)
-      if (t === 1) entranceStart = null
+    if (impactTime !== null) {
+      burst = Math.min(1, (now - impactTime) / 1150)
+      if (burst < 0) {
+        frame = requestAnimationFrame(tick)
+        return
+      }
+      if (burst === 1) impactTime = null
     }
     const elapsed = last ? now - last : 16.67
     last = now
@@ -569,7 +572,7 @@ export function startField(
       currentPrint[i] = currentPrint[i]! + (targetPrint[i]! - currentPrint[i]!) * printEase
     }
     score.sample(dt, watching)
-    updateMorph(ease(10))
+    if (burst >= .20) updateMorph(ease(10))
     const baseSpeed = .75 + speed * .45
     const beatTarget = score.kick
     beatEnvelope += (beatTarget - beatEnvelope) * ease(beatTarget > beatEnvelope ? 24 : 11)
@@ -601,7 +604,7 @@ export function startField(
   function sync() {
     cancelAnimationFrame(frame)
     last = samples = sampleTime = 0
-    if (running && !document.hidden && shader && (unfold || entranceStart !== null)) frame = requestAnimationFrame(tick)
+    if (running && !document.hidden && shader && (burst >= 0 || impactTime !== null)) frame = requestAnimationFrame(tick)
   }
 
   function move(event: PointerEvent) {
@@ -711,15 +714,16 @@ export function startField(
   }, options)
   sync()
   return {
-    startEntrance(now: number) {
-      entranceStart = now
+    startEntrance(impact: number) {
+      impactTime = impact
       resize()
       sync()
     },
     finishEntrance() {
-      if (unfold === 1) return
-      entranceStart = null
-      unfold = 1
+      if (burst === 1) return
+      impactTime = null
+      burst = 1
+      draw()
       sync()
     },
     morph(target: MorphTarget) {

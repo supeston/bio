@@ -25,6 +25,30 @@ function preventShortcut(event: KeyboardEvent) {
   ) event.preventDefault()
 }
 
+function placeEntrance(shell: HTMLElement, dot: HTMLElement) {
+  const mark = shell.querySelector('.identity')!.getBoundingClientRect()
+  const field = shell.querySelector('.field')!.getBoundingClientRect()
+  const viewport = shell.getBoundingClientRect()
+  // Original i-dot center in the 467 × 120 wordmark. The path is local to
+  // the heading, so the heading's own entrance transform never offsets it.
+  const x = mark.width * 48 / 467
+  const y = mark.width * 12 / 467
+  const endX = field.left + field.width / 2 - mark.left
+  const endY = field.top + field.height / 2 - mark.top
+  const lift = mark.top - viewport.top
+  const right = mark.width + (viewport.right - mark.right) / 2
+  const arc = viewport.width <= viewport.height
+    ? `C ${x} ${-lift} ${right} ${-lift} ${right} ${mark.width * .13} S ${right} ${endY * .7} ${endX} ${endY}`
+    : `C ${x + endX * .12} ${-lift * .92} ${endX * .63} ${-lift} ${endX} ${endY}`
+  dot.style.offsetPath = `path("M ${x} ${y} ${arc}")`
+
+  const links = shell.querySelectorAll<HTMLElement>('.social')
+  for (let i = 1; i < links.length; i++) {
+    const gap = links[i - 1]!.getBoundingClientRect().right - links[i]!.getBoundingClientRect().left
+    links[i]!.style.setProperty('--seam', `${gap}px`)
+  }
+}
+
 function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof startField>) {
   const events = new AbortController()
   const { signal } = events
@@ -41,14 +65,15 @@ function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof startField
     finish()
     return finish
   }
-  shell.addEventListener('pointerdown', finish, { signal, capture: true })
+  shell.addEventListener('pointerdown', event => {
+    // Keep the click on the pressed control if skipping moves it under the pointer.
+    const control = event.target instanceof Element && event.target.closest('a, button')
+    if (control && event.isTrusted) control.setPointerCapture(event.pointerId)
+    finish()
+  }, { signal, capture: true })
   shell.addEventListener('focusin', finish, { signal })
-  shell.addEventListener('pointerover', event => {
-    if (event.pointerType !== 'touch' && event.target instanceof Element &&
-        event.target.closest('a, button, .soundtrack')) finish()
-  }, { signal })
   shell.addEventListener('animationend', event => {
-    if (event.target instanceof Element && event.target.matches('.film')) finish()
+    if (event.animationName === 'work-in') finish()
   }, { signal })
 
   void Promise.allSettled([
@@ -56,9 +81,22 @@ function prepareEntrance(shell: HTMLElement, scene: ReturnType<typeof startField
     document.fonts.load('400 12px "IBM Plex Mono"'),
   ]).then(() => document.fonts.ready).then(() => {
     if (signal.aborted) return
-    frame = requestAnimationFrame(now => {
+    frame = requestAnimationFrame(() => {
+      const dot = shell.querySelector<HTMLElement>('.ink-dot')!
+      const observer = new ResizeObserver(() => placeEntrance(shell, dot))
+      observer.observe(shell)
+      observer.observe(shell.querySelector('.identity')!)
+      signal.addEventListener('abort', () => observer.disconnect(), { once: true })
+      placeEntrance(shell, dot)
       shell.dataset.entrance = 'running'
-      scene?.startEntrance(now)
+      const flight = dot.getAnimations()[0]
+      if (!flight?.effect) return finish()
+      const impact = Number(flight.effect.getComputedTiming().endTime)
+      // The compositor can start CSS a frame after this rAF. Use the actual
+      // document timeline origin shared by the flight and its final frame.
+      dot.addEventListener('animationstart', () => {
+        scene?.startEntrance(Number(flight.startTime) + impact)
+      }, { once: true, signal })
     })
   })
   return finish

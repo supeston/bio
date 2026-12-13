@@ -1,13 +1,13 @@
 import type { RefObject } from 'react'
-import { siDiscord, siGithub, siTelegram } from 'simple-icons'
+import { siDiscord, siGithub } from 'simple-icons'
 import { profiles } from './config'
-import type { MorphTarget } from './targets'
+import { telegramPlane, type MorphTarget } from './targets'
 
 const services = {
-  Telegram: { icon: siTelegram, target: 'telegram' as const },
-  GitHub: { icon: siGithub, target: 'github' as const },
-  Discord: { icon: siDiscord, target: 'discord' as const },
-}
+  Telegram: { path: telegramPlane, viewBox: '3.7 5.3 14.7 14.7', target: 'telegram' },
+  GitHub: { path: siGithub.path, viewBox: '0 0 24 24', target: 'github' },
+  Discord: { path: siDiscord.path, viewBox: '0 0 24 24', target: 'discord' },
+} as const
 
 function Wordmark() {
   return (
@@ -15,13 +15,14 @@ function Wordmark() {
       <span className="sr-only">lilмекс</span>
       <svg className="wordmark" viewBox="0 0 467 120" fill="currentColor" aria-hidden="true">
         <path d="M0 0h26v120H0z" />
-        <path d="M35 0h26v24H35z M35 32h26v88H35z" />
+        <path d="M35 32h26v88H35z" />
         <path d="M70 0h26v120H70z" />
         <path d="M105 120V32h32l19 53 19-53h32v88h-24V70l-18 50h-18l-18-50v50z" />
         <path fillRule="evenodd" d="M257 32c27 0 43 18 43 45v7h-61c2 11 9 17 19 17 8 0 14-3 17-9h24c-5 18-20 28-42 28-27 0-44-18-44-44 0-25 18-44 44-44Zm-18 36h36c-1-10-8-17-18-17-9 0-16 6-18 17Z" />
         <path d="M306 32h26v34l28-34h30l-35 41 36 47h-32l-27-37v37h-26z" />
         <path d="M467 67h-26c-1-9-7-14-15-14-11 0-17 9-17 23s6 23 17 23c8 0 14-5 15-14h26c-2 21-18 35-41 35-26 0-43-18-43-44s17-44 43-44c23 0 39 14 41 35Z" />
       </svg>
+      <span className="ink-dot" aria-hidden="true" />
     </h1>
   )
 }
@@ -46,7 +47,7 @@ export function Identity({
       <Wordmark />
       <nav className="flex items-center justify-between" aria-label="Social profiles">
         {(Object.keys(services) as Array<keyof typeof services>).map(name => {
-          const { icon, target } = services[name]
+          const { path, viewBox, target } = services[name]
           return (
             <a
               className="social"
@@ -60,8 +61,8 @@ export function Identity({
               onBlur={() => onTargetChange('none')}
             >
               <span className="social-ink">
-                <svg className="service" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                  <path d={icon.path} />
+                <svg className="service" fill="currentColor" viewBox={viewBox} aria-hidden="true">
+                  <path d={path} />
                 </svg>
                 {name}
                 <svg className="arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.6" fill="none" aria-hidden="true">
