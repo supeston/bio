@@ -54,7 +54,6 @@ type IdentityProps = {
   onOpenWork: () => void
   onPreloadWork: () => void
   workButtonRef: RefObject<HTMLButtonElement | null>
-  projectCount: number
 }
 
 export function Identity({
@@ -65,7 +64,6 @@ export function Identity({
   onOpenWork,
   onPreloadWork,
   workButtonRef,
-  projectCount,
 }: IdentityProps) {
   const { onTap, overlay } = usePhoneEdit(pauseForEdit)
   return (
@@ -77,7 +75,7 @@ export function Identity({
           const { path, viewBox, target } = services[name]
           return (
             <a
-              className="social"
+              className="hero-control social"
               key={name}
               href={profiles[name]}
               target="_blank"
@@ -104,21 +102,19 @@ export function Identity({
         <button
           ref={workButtonRef}
           type="button"
-          className="work-trigger"
+          className="hero-control work-trigger"
           onClick={onOpenWork}
           onPointerEnter={e => { if (e.pointerType !== 'touch') onPreloadWork() }}
           onFocus={onPreloadWork}
-          aria-label={`Work — ${projectCount} projects`}
         >
-          <span className="work-trigger-label">Work</span>
-          <span className="work-trigger-count">{String(projectCount).padStart(2, '0')}</span>
+          Work
           <svg className="work-trigger-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
             <path d="M2 8h12M9.5 3.5 14 8l-4.5 4.5" />
           </svg>
         </button>
         <button
           type="button"
-          className="built-in"
+          className="hero-control built-in"
           aria-expanded={builtIn}
           aria-controls="projection"
           aria-label={builtIn ? 'Close Antigravity video' : 'Built in Antigravity — play video'}
@@ -128,14 +124,16 @@ export function Identity({
           onFocus={e => { if (e.currentTarget.matches(':focus-visible')) onTargetChange('antigravity') }}
           onBlur={() => onTargetChange('none')}
         >
-          Built in
-          <svg className="built-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-            <path d={antigravityMark} />
-          </svg>
-          <span className="built-name"><span>Antigravity</span></span>
-          <svg className="built-plus" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-            <path d="M2 8h12M8 2v12" />
-          </svg>
+          <span className="built-ink flex items-center">
+            Built in
+            <svg className="built-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d={antigravityMark} />
+            </svg>
+            <span className="built-name"><span>Antigravity</span></span>
+            <svg className="built-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="m5.5 3 5 5-5 5" />
+            </svg>
+          </span>
         </button>
       </div>
     </section>

@@ -249,7 +249,6 @@ function App() {
           onOpenWork={handleOpenWork}
           onPreloadWork={handlePreloadWork}
           workButtonRef={workButton}
-          projectCount={projects.length}
         />
       )}
       <Player
