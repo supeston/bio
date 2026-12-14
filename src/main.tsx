@@ -213,10 +213,8 @@ function App() {
       data-mode={mode}
       onClickCapture={event => {
         if (!builtIn || !(event.target instanceof Element)) return
-        if (event.target.closest('.built-in, .projection-stage')) return
-        event.preventDefault()
-        event.stopPropagation()
-        player.current?.toggleAntigravity()
+        if (event.target.closest('.built-in, .projection-stage, .film')) return
+        player.current?.closeAntigravity(!event.target.closest('.soundtrack .play'))
       }}
       data-work={workOpen}
       data-preview={Boolean(workOpen && activeWork)}

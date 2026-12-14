@@ -773,14 +773,15 @@ export function startField(
       return slideActive
     },
     project(value: boolean, slot?: 0 | 1, posterUrl?: string) {
+      const wasWatching = watching
       watching = value
       cancelVideoFrame()
       if (watching) {
         activeSlot = slot ?? activeSlot
         outgoingSlot = (1 - activeSlot) as 0 | 1
         inPosterUrl = posterUrl ?? inPosterUrl
-        const fromWork = workTone > .5 && film > .01
-        if (fromWork) film = .2
+        const fromSurface = (workTone > .5 || wasWatching) && film > .01
+        if (fromSurface) film = .2
         desiredWork = null
         displayedWork = null
         workTone = 0
@@ -789,7 +790,7 @@ export function startField(
         bendPhase = 0
         slideActive = false
         workPrint.style.opacity = '0'
-        measureElement(projection.stage, !fromWork)
+        measureElement(projection.stage, !fromSurface)
         prepareTape(activeSlot, inPosterUrl)
         resetSlotLayers(running ? smooth((film - .53) / .47) : 1)
         if (running) watchActiveVideoFrame()

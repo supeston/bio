@@ -83,9 +83,11 @@ type AudioRef = RefObject<HTMLAudioElement | null>
 function Soundtrack({
   audio,
   onHoverChange,
+  onSeek,
 }: {
   audio: AudioRef
   onHoverChange: (active: boolean) => void
+  onSeek: () => void
 }) {
   const [paused, setPaused] = useState(true)
   const [error, setError] = useState(false)
@@ -151,6 +153,7 @@ function Soundtrack({
             const value = e.target.valueAsNumber
             audio.current!.currentTime = value
             setTime(value)
+            onSeek()
           }}
         />
       </div>
@@ -166,7 +169,10 @@ type SlotRefs = {
 }
 
 export type FilmMode = 'tape' | 'antigravity'
-export type PlayerHandle = { toggleAntigravity: () => void }
+export type PlayerHandle = {
+  toggleAntigravity: () => void
+  closeAntigravity: (resumeMusic?: boolean) => void
+}
 
 type PlayerProps = {
   ref: Ref<PlayerHandle>
@@ -476,7 +482,7 @@ export function Player({
     playFilm(film)
   }
 
-  const leave = useCallback(() => {
+  const leave = useCallback((resumeMusic = true) => {
     watchingRef.current = false
     for (const idx of [0, 1] as const) {
       const el = slotRefs[idx].video.current
@@ -491,6 +497,10 @@ export function Player({
       const track = audio.current!
       cancelFade(track)
       const targetVol = Math.max(0.1, savedTrackVolume.current)
+      if (!resumeMusic) {
+        track.volume = targetVol
+        return
+      }
       const startVol = track.paused ? 0.001 : Math.min(track.volume, targetVol)
       track.volume = startVol
       void track.play().then(() => {
@@ -507,6 +517,9 @@ export function Player({
 
   useImperativeHandle(ref, () => ({
     toggleAntigravity: () => builtIn ? leave() : enter('antigravity'),
+    closeAntigravity: (resumeMusic = true) => {
+      if (watchingRef.current && builtIn) leave(resumeMusic)
+    },
   }))
 
   const toggle = useCallback(() => {
@@ -685,8 +698,12 @@ export function Player({
           </div>
         ))}
       </div>
-      <footer className="flex items-center justify-between" inert={builtIn}>
-        <Soundtrack audio={audio} onHoverChange={onCoverHover} />
+      <footer className="flex items-center justify-between">
+        <Soundtrack
+          audio={audio}
+          onHoverChange={onCoverHover}
+          onSeek={() => { if (watchingRef.current && builtIn) leave() }}
+        />
         {tapeOpen && (
           <div className="transport flex items-center">
             <button
@@ -781,7 +798,7 @@ export function Player({
           className="film flex items-center"
           onPointerEnter={onPreloadFilms}
           onFocus={onPreloadFilms}
-          onClick={tapeOpen ? leave : () => enter('tape')}
+          onClick={() => (tapeOpen ? leave() : enter('tape'))}
           aria-label={tapeOpen ? 'Close tape' : `Tape — ${currentFilm.title}, ${Math.round(currentFilm.duration)} seconds`}
         >
           <span className="caption text-right">
