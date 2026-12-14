@@ -25,6 +25,14 @@ export interface Film {
   readonly stripCompact: string
 }
 
+export const antigravity = {
+  id: 'antigravity',
+  description: 'Built in Antigravity',
+  duration: 30.31,
+  src: 'media/antigravity.mp4',
+  poster: 'media/antigravity.webp',
+} as const
+
 export const films: readonly Film[] = [
   {
     id: '0831',

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { films, projects, type WorkProject } from './config'
+import { antigravity, films, projects, type WorkProject } from './config'
 import { prepareEntrance } from './entrance'
 import { startField, type FilmSwitchOptions, type WorkPreviewSpec } from './field'
 import { Identity } from './Identity'
-import { Player } from './Player'
+import { Player, type FilmMode, type PlayerHandle } from './Player'
 import type { MorphTarget } from './targets'
 import { WorkIndex } from './WorkIndex'
 import './style.css'
@@ -41,6 +41,7 @@ function App() {
   const shell = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const audio = useRef<HTMLAudioElement>(null)
+  const player = useRef<PlayerHandle>(null)
   const projectionStage = useRef<HTMLDivElement>(null)
   const slot0Layer = useRef<HTMLDivElement>(null)
   const slot0Poster = useRef<HTMLImageElement>(null)
@@ -62,7 +63,9 @@ function App() {
   const preloadedWork = useRef(false)
   const preloadedFilms = useRef(false)
   const [supported, setSupported] = useState(true)
-  const [watching, setWatching] = useState(false)
+  const [mode, setMode] = useState<FilmMode | null>(null)
+  const watching = mode !== null
+  const builtIn = mode === 'antigravity'
   const [workOpen, setWorkOpen] = useState(false)
   const [activeWork, setActiveWork] = useState<WorkProject | null>(null)
   const [motion, setMotion] = useState(!reduced.matches)
@@ -105,7 +108,9 @@ function App() {
   useEffect(() => field.current?.toggle(motion), [motion])
 
   const setMorphTarget = useCallback((next: MorphTarget) => {
+    if (builtIn) return
     window.clearTimeout(releaseTimer.current)
+    if (next === 'antigravity') field.current?.preloadFilms([asset(antigravity.poster)])
     if (next !== 'none') {
       field.current?.morph(next)
     } else {
@@ -115,7 +120,7 @@ function App() {
         field.current?.morph('none')
       }, 95)
     }
-  }, [])
+  }, [builtIn])
 
   const applyFallbackPreview = useCallback((project: WorkProject | null) => {
     const img = workPrint.current
@@ -169,8 +174,8 @@ function App() {
     field.current?.preloadFilms(films.map(f => asset(f.poster)))
   }, [])
 
-  const handleFilmChange = useCallback((open: boolean, slot?: 0 | 1, posterUrl?: string) => {
-    if (open) {
+  const handleFilmChange = useCallback((next: FilmMode | null, slot?: 0 | 1, posterUrl?: string) => {
+    if (next) {
       window.clearTimeout(releaseTimer.current)
       field.current?.morph('none')
       setWorkOpen(false)
@@ -178,8 +183,8 @@ function App() {
       if (field.current) field.current.previewWork(null)
       else applyFallbackPreview(null)
     }
-    setWatching(open)
-    field.current?.project(open, slot, posterUrl)
+    setMode(next)
+    field.current?.project(next !== null, slot, posterUrl)
   }, [applyFallbackPreview])
 
   const handleFilmSwitch = useCallback((options: FilmSwitchOptions) => {
@@ -205,6 +210,14 @@ function App() {
       ref={shell}
       className="relative isolate"
       data-film={watching}
+      data-mode={mode}
+      onClickCapture={event => {
+        if (!builtIn || !(event.target instanceof Element)) return
+        if (event.target.closest('.built-in, .projection-stage')) return
+        event.preventDefault()
+        event.stopPropagation()
+        player.current?.toggleAntigravity()
+      }}
       data-work={workOpen}
       data-preview={Boolean(workOpen && activeWork)}
     >
@@ -229,6 +242,8 @@ function App() {
         />
       ) : (
         <Identity
+          builtIn={builtIn}
+          onBuiltInToggle={() => player.current?.toggleAntigravity()}
           pauseForEdit={pauseForEdit}
           onTargetChange={setMorphTarget}
           onOpenWork={handleOpenWork}
@@ -238,10 +253,11 @@ function App() {
         />
       )}
       <Player
+        ref={player}
         audio={audio}
         stageRef={projectionStage}
         slotRefs={slotRefs}
-        watching={watching}
+        mode={mode}
         motion={motion && supported}
         onFilmChange={handleFilmChange}
         onFilmSwitch={handleFilmSwitch}

@@ -131,7 +131,7 @@ function compile(gl: WebGL2RenderingContext) {
     stage: uniform('uStage'),
     gestures: uniform('uGestures[0]'),
     bands: uniform('uBands'),
-    morph: uniform('uMorph'),
+    morph: uniform('uMorph[0]'),
     print: uniform('uPrint'),
     tape: uniform('uTape'),
     poster: uniform('uPoster'),
@@ -200,10 +200,9 @@ export function startField(
   let settledReveal = -1
   let settledSlot = -1
 
-  // Morph target state: [cover, telegram, github, discord]
   const morph = new Float32Array(TARGET_LAYERS)
   const readyLayers = new Uint8Array(TARGET_LAYERS)
-  const layerCache: Array<Uint16Array | null> = [null, null, null, null]
+  const layerCache = new Array<Uint16Array>(TARGET_LAYERS)
   let manualTarget: MorphTarget = 'none'
   const cover = new Image()
   function uploadCover() {
@@ -562,7 +561,7 @@ export function startField(
     gl.uniform1f(shader.pulse, beatEnvelope)
     gl.uniform4fv(shader.bands, score.bands)
     gl.uniform1fv(shader.gestures, gestures)
-    gl.uniform4fv(shader.morph, morph)
+    gl.uniform1fv(shader.morph, morph)
     gl.uniform4fv(shader.print, currentPrint)
     gl.uniform2f(shader.bend, bend, bendPhase)
     gl.uniform3f(shader.tilt, tilt, turn, .042 * Math.sin(.23 * time) + .2 * tilt)

@@ -16,7 +16,7 @@ uniform sampler2D uCover;
 uniform sampler2D uTexOut;
 uniform sampler2D uTexIn;
 uniform highp usampler2DArray uTargets;
-uniform vec4 uMorph;
+uniform float uMorph[5];
 uniform vec4 uFilm;
 uniform vec2 uBend;
 uniform vec4 uPrint;
@@ -170,7 +170,7 @@ void symbol(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
   vec3 acc = vec3(0.);
   vec2 ink = vec2(0.);
   float weight = 0.;
-  for (int i=1;i<4;i++) {
+  for (int i=1;i<uMorph.length();i++) {
     if (uMorph[i] <= .0) continue;
     uvec4 data = texelFetch(uTargets,ivec3(cell,i),0);
     acc += uMorph[i]*(vec3(data.xyz)/65535.-.5);
@@ -195,11 +195,15 @@ void symbol(out vec3 pos, out vec4 paint, out float size, vec4 r, vec4 k) {
 }
 
 void sculpture(out vec3 pos, out vec4 paint, out float size, vec2 uv, vec4 r, vec4 k) {
-  float total = dot(uMorph,vec4(1.));
+  float total = 0., strongest = 0.;
+  for (int i=0;i<uMorph.length();i++) {
+    total += uMorph[i];
+    strongest = max(strongest,uMorph[i]);
+  }
   if (total < .9999) freeFlow(pos,paint,size,r,k);
   else {pos=vec3(0.);paint=vec4(0.);size=0.;}
   if (total <= .0001) return;
-  float share = uMorph.x/total;
+  float share = uMorph[0]/total;
   vec3 point = vec3(0.);
   vec4 color = vec4(0.);
   float width = 0.;
@@ -216,7 +220,7 @@ void sculpture(out vec3 pos, out vec4 paint, out float size, vec2 uv, vec4 r, ve
 
   float delay = .22*k.z+.09*r.y;
   float arrive = smoothstep(delay,delay+.69,total);
-  float dominant = max(max(uMorph.x,uMorph.y),max(uMorph.z,uMorph.w))/total;
+  float dominant = strongest/total;
   float arc = sin(3.14159*arrive)+min(1.,2.*(1.-dominant));
   pos = mix(pos,point,arrive);
   pos.xy += arc*vec2(cos(r.x*tau+uTime+k.y*3.),sin(r.x*tau+uTime+k.z*3.))*(.023+.032*k.x);

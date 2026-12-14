@@ -2,7 +2,7 @@ import type { MouseEventHandler, RefObject } from 'react'
 import { siDiscord, siGithub } from 'simple-icons'
 import { profiles } from './config'
 import { usePhoneEdit } from './PhoneEdit'
-import { telegramPlane, type MorphTarget } from './targets'
+import { antigravityMark, telegramPlane, type MorphTarget } from './targets'
 
 const services = {
   Telegram: { path: telegramPlane, viewBox: '3.7 5.3 14.7 14.7', target: 'telegram' },
@@ -47,6 +47,8 @@ function Wordmark({ onTap }: { onTap: MouseEventHandler<HTMLSpanElement> }) {
 }
 
 type IdentityProps = {
+  builtIn: boolean
+  onBuiltInToggle: () => void
   pauseForEdit: () => (() => void) | undefined
   onTargetChange: (target: MorphTarget) => void
   onOpenWork: () => void
@@ -56,6 +58,8 @@ type IdentityProps = {
 }
 
 export function Identity({
+  builtIn,
+  onBuiltInToggle,
   pauseForEdit,
   onTargetChange,
   onOpenWork,
@@ -110,6 +114,27 @@ export function Identity({
           <span className="work-trigger-count">{String(projectCount).padStart(2, '0')}</span>
           <svg className="work-trigger-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
             <path d="M2 8h12M9.5 3.5 14 8l-4.5 4.5" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          className="built-in"
+          aria-expanded={builtIn}
+          aria-controls="projection"
+          aria-label={builtIn ? 'Close Antigravity video' : 'Built in Antigravity — play video'}
+          onClick={onBuiltInToggle}
+          onPointerEnter={e => { if (e.pointerType !== 'touch') onTargetChange('antigravity') }}
+          onPointerLeave={e => { if (e.pointerType !== 'touch') onTargetChange('none') }}
+          onFocus={e => { if (e.currentTarget.matches(':focus-visible')) onTargetChange('antigravity') }}
+          onBlur={() => onTargetChange('none')}
+        >
+          Built in
+          <svg className="built-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d={antigravityMark} />
+          </svg>
+          <span className="built-name"><span>Antigravity</span></span>
+          <svg className="built-plus" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M2 8h12M8 2v12" />
           </svg>
         </button>
       </div>

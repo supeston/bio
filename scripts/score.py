@@ -52,7 +52,7 @@ controls = np.stack([low, voice, air, hits, kick, np.clip(wave * .4 + .5, 0, 1)]
 np.rint(controls * 255).astype(np.uint8).tofile(root / "src/score.bin")
 
 # Only audio is decoded here. Video frames stay in the browser's GPU pipeline.
-for reel in ("0831", "0829", "0811"):
+for reel in ("0831", "0829", "0811", "antigravity"):
     pcm = decode(f"{reel}.mp4")
     blocks = np.pad(pcm, (0, -len(pcm) % 480)).reshape(-1, 480)
     rms = np.sqrt(np.mean(blocks ** 2, axis=1))

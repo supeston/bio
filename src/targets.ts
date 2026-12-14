@@ -2,16 +2,21 @@ import { siDiscord, siGithub } from 'simple-icons'
 
 export const TARGET_DIM = 256
 export const TARGET_POINTS = TARGET_DIM * TARGET_DIM
-export const TARGET_LAYERS = 4
+export const TARGET_LAYERS = 5
 
-export type MorphTarget = 'none' | 'cover' | 'telegram' | 'github' | 'discord'
+type IconTarget = 'telegram' | 'github' | 'discord' | 'antigravity'
+export type MorphTarget = 'none' | 'cover' | IconTarget
 
 export const targetIndex: Record<Exclude<MorphTarget, 'none'>, number> = {
   cover: 0,
   telegram: 1,
   github: 2,
   discord: 3,
+  antigravity: 4,
 }
+
+// One 24-unit outline for both the inline mark and its particle silhouette.
+export const antigravityMark = 'M12 1C4.83 1 6.77 14.92 1.04 20.75C-1.35 23.12 1.15 23.53 2.45 22.66C7.68 19.25 7.02 12.85 12 12.85S16.32 19.25 21.55 22.66C22.85 23.53 25.35 23.12 22.96 20.75C17.23 14.92 19.17 1 12 1Z'
 
 // Standalone plane from Simple Icons' siTelegram, with the move made absolute.
 export const telegramPlane = 'M16.906 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z'
@@ -182,7 +187,7 @@ function sampleIconTarget(
   svgPath: string,
   span: number,
   seed: number,
-  mode: 'telegram' | 'github' | 'discord',
+  mode: IconTarget,
 ): Uint16Array {
   const S = TARGET_DIM
   const canvas = document.createElement('canvas')
@@ -281,10 +286,12 @@ function sampleIconTarget(
         const r2 = ux * ux + uy * uy
         z += Math.max(0, 0.036 * (1 - r2 * 4.2))
         tone = Math.min(1, 0.78 + 0.22 * contour)
-      } else {
+      } else if (mode === 'discord') {
         // Sculpted cushion depth around Clyde's face & crisp eye cutouts.
         z += 0.028 * shell
         tone = Math.min(1, 0.76 + 0.24 * contour)
+      } else {
+        tone = 1
       }
 
       xs[i] = x
@@ -301,10 +308,11 @@ export async function buildTargets(
   onLayer: (layer: number, data: Uint16Array) => void,
   signal: AbortSignal,
 ): Promise<void> {
-  const iconSpecs: Array<[number, string, number, number, 'telegram' | 'github' | 'discord']> = [
+  const iconSpecs: Array<[number, string, number, number, IconTarget]> = [
     [targetIndex.telegram, telegramPlane, 0.60, 0x1a9e5001, 'telegram'],
     [targetIndex.github, siGithub.path, 0.55, 0x6170ab02, 'github'],
     [targetIndex.discord, siDiscord.path, 0.60, 0xd15c0d03, 'discord'],
+    [targetIndex.antigravity, antigravityMark, 0.64, 0xa4710004, 'antigravity'],
   ]
 
   for (const [layer, svgPath, span, seed, mode] of iconSpecs) {
