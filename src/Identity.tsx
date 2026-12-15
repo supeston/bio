@@ -2,7 +2,7 @@ import type { MouseEventHandler, RefObject } from 'react'
 import { siDiscord, siGithub } from 'simple-icons'
 import { profiles } from './config'
 import { usePhoneEdit } from './PhoneEdit'
-import { antigravityMark, telegramPlane, type MorphTarget } from './targets'
+import { telegramPlane, type MorphTarget } from './targets'
 
 const services = {
   Telegram: { path: telegramPlane, viewBox: '3.7 5.3 14.7 14.7', target: 'telegram' },
@@ -47,8 +47,6 @@ function Wordmark({ onTap }: { onTap: MouseEventHandler<HTMLSpanElement> }) {
 }
 
 type IdentityProps = {
-  builtIn: boolean
-  onBuiltInToggle: () => void
   pauseForEdit: () => (() => void) | undefined
   onTargetChange: (target: MorphTarget) => void
   onOpenWork: () => void
@@ -57,8 +55,6 @@ type IdentityProps = {
 }
 
 export function Identity({
-  builtIn,
-  onBuiltInToggle,
   pauseForEdit,
   onTargetChange,
   onOpenWork,
@@ -104,36 +100,23 @@ export function Identity({
           type="button"
           className="hero-control work-trigger"
           onClick={onOpenWork}
-          onPointerEnter={e => { if (e.pointerType !== 'touch') onPreloadWork() }}
-          onFocus={onPreloadWork}
-        >
-          Work
-          <svg className="work-trigger-arrow" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" fill="none" aria-hidden="true">
-            <path d="M2 8h12M9.5 3.5 14 8l-4.5 4.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="hero-control built-in"
-          aria-expanded={builtIn}
-          aria-controls="projection"
-          aria-label={builtIn ? 'Close Antigravity video' : 'Built in Antigravity — play video'}
-          onClick={onBuiltInToggle}
-          onPointerEnter={e => { if (e.pointerType !== 'touch') onTargetChange('antigravity') }}
+          onPointerEnter={e => {
+            if (e.pointerType !== 'touch') {
+              onPreloadWork()
+              onTargetChange('antigravity')
+            }
+          }}
           onPointerLeave={e => { if (e.pointerType !== 'touch') onTargetChange('none') }}
-          onFocus={e => { if (e.currentTarget.matches(':focus-visible')) onTargetChange('antigravity') }}
+          onFocus={e => {
+            onPreloadWork()
+            if (e.currentTarget.matches(':focus-visible')) onTargetChange('antigravity')
+          }}
           onBlur={() => onTargetChange('none')}
         >
-          <span className="built-ink flex items-center">
-            Built in
-            <svg className="built-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d={antigravityMark} />
-            </svg>
-            <span className="built-name"><span>Antigravity</span></span>
-            <svg className="built-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-              <path d="m5.5 3 5 5-5 5" />
-            </svg>
-          </span>
+          Work
+          <svg className="work-trigger-arrow" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="m5.5 3 5 5-5 5" />
+          </svg>
         </button>
       </div>
     </section>

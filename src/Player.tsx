@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref, type RefObject } from 'react'
-import { antigravity, films, soundtrack, type Film } from './config'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
+import { films, soundtrack, type Film } from './config'
 import type { FilmSwitchOptions } from './field'
 
 const base = import.meta.env.BASE_URL
@@ -83,11 +83,9 @@ type AudioRef = RefObject<HTMLAudioElement | null>
 function Soundtrack({
   audio,
   onHoverChange,
-  onSeek,
 }: {
   audio: AudioRef
   onHoverChange: (active: boolean) => void
-  onSeek: () => void
 }) {
   const [paused, setPaused] = useState(true)
   const [error, setError] = useState(false)
@@ -153,7 +151,6 @@ function Soundtrack({
             const value = e.target.valueAsNumber
             audio.current!.currentTime = value
             setTime(value)
-            onSeek()
           }}
         />
       </div>
@@ -168,20 +165,13 @@ type SlotRefs = {
   readonly video: RefObject<HTMLVideoElement | null>
 }
 
-export type FilmMode = 'tape' | 'antigravity'
-export type PlayerHandle = {
-  toggleAntigravity: () => void
-  closeAntigravity: (resumeMusic?: boolean) => void
-}
-
 type PlayerProps = {
-  ref: Ref<PlayerHandle>
   audio: AudioRef
   stageRef: RefObject<HTMLDivElement | null>
   slotRefs: readonly [SlotRefs, SlotRefs]
-  mode: FilmMode | null
+  watching: boolean
   motion: boolean
-  onFilmChange: (mode: FilmMode | null, slot?: 0 | 1, posterUrl?: string) => void
+  onFilmChange: (open: boolean, slot?: 0 | 1, posterUrl?: string) => void
   onFilmSwitch: (options: FilmSwitchOptions) => void
   isFilmSliding: () => boolean
   onPreloadFilms: () => void
@@ -189,11 +179,10 @@ type PlayerProps = {
 }
 
 export function Player({
-  ref,
   audio,
   stageRef,
   slotRefs,
-  mode,
+  watching,
   motion,
   onFilmChange,
   onFilmSwitch,
@@ -201,9 +190,6 @@ export function Player({
   onPreloadFilms,
   onCoverHover,
 }: PlayerProps) {
-  const watching = mode !== null
-  const tapeOpen = mode === 'tape'
-  const builtIn = mode === 'antigravity'
   const resumeTrack = useRef(false)
   const savedTrackVolume = useRef(1)
   const watchingRef = useRef(watching)
@@ -226,7 +212,6 @@ export function Player({
   const [filmIndex, setFilmIndex] = useState(0)
   const currentFilm: Film = films[filmIndex] ?? films[0]!
   const multiple = films.length > 1
-  const canSwitch = multiple && !builtIn
   const [paused, setPaused] = useState(true)
   const [duration, setDuration] = useState(currentFilm.duration)
   const [error, setError] = useState(false)
@@ -262,7 +247,7 @@ export function Player({
   // Measure contact strip width off the animation loop and drive playhead at
   // native display refresh (60–165 Hz) with zero per-frame React re-renders.
   useEffect(() => {
-    if (!tapeOpen) {
+    if (!watching) {
       scrubbingRef.current = false
       lastClockSecRef.current = -1
       return
@@ -295,7 +280,7 @@ export function Player({
       cancelAnimationFrame(raf)
       observer?.disconnect()
     }
-  }, [tapeOpen, getActiveVideo, paintPlayhead])
+  }, [watching, getActiveVideo, paintPlayhead])
 
   const markSlotReadyIfDecoded = useCallback((slotIdx: 0 | 1) => {
     if (slotIdx !== activeSlotRef.current) return
@@ -405,12 +390,8 @@ export function Player({
     selectFilm(filmIndexRef.current + delta, delta)
   }, [selectFilm])
 
-  function enter(nextMode: FilmMode) {
-    const standalone = nextMode === 'antigravity'
-    const clip = standalone ? antigravity : currentFilm
-    if (!standalone) onPreloadFilms()
-    // Measure the correct aspect before project(), and retain it through fade-out.
-    stageRef.current!.dataset.mode = nextMode
+  function enter() {
+    onPreloadFilms()
     const track = audio.current!
     const slotIdx = activeSlotRef.current
     const otherIdx = (1 - slotIdx) as 0 | 1
@@ -432,57 +413,44 @@ export function Player({
     if (trackPlaying) {
       resumeTrack.current = true
       if (!activeFades.has(track) && track.volume > 0.05) savedTrackVolume.current = track.volume
-      if (standalone) {
-        cancelFade(track)
-        track.pause()
-      } else {
-        fadeVolume(track, track.volume, 0.001, 160, () => {
-          if (watchingRef.current) track.pause()
-        })
-      }
+      fadeVolume(track, track.volume, 0.001, 160, () => {
+        if (watchingRef.current) track.pause()
+      })
     } else if (!resumeTrack.current) {
       cancelFade(track)
     }
 
-    const posterUrl = asset(clip.poster)
+    const posterUrl = asset(currentFilm.poster)
     if (activePoster.getAttribute('src') !== posterUrl) {
       activePoster.src = posterUrl
     }
 
-    const targetUrl = new URL(asset(clip.src), window.location.href).href
+    const targetUrl = new URL(asset(currentFilm.src), window.location.href).href
     if (film.src !== targetUrl || film.error) {
       activeLayer.dataset.ready = 'false'
       setWaiting(true)
-      film.src = asset(clip.src)
+      film.src = asset(currentFilm.src)
       film.load()
-    } else if (film.currentTime > 0 && !standalone) {
+    } else if (film.currentTime > 0) {
       activeLayer.dataset.ready = 'false'
       setWaiting(true)
       film.currentTime = 0
-    } else if (!standalone && film.readyState >= 2 && film.videoWidth > 0 && !film.seeking) {
+    } else if (film.readyState >= 2 && film.videoWidth > 0 && !film.seeking) {
       activeLayer.dataset.ready = String(!motion)
       setWaiting(false)
     } else {
       activeLayer.dataset.ready = 'false'
       setWaiting(true)
     }
-    slotFilmIdRef.current[slotIdx] = clip.id
-    setDuration(clip.duration)
+    slotFilmIdRef.current[slotIdx] = currentFilm.id
+    setDuration(currentFilm.duration)
     lastClockSecRef.current = -1
-    if (standalone) {
-      // Keep sound activation on the original tap stack, before any frame callback.
-      cancelFade(film)
-      film.muted = false
-      film.volume = 1
-      film.currentTime = 0
-    } else {
-      fadeVolume(film, 0.01, 1, 280)
-    }
-    onFilmChange(nextMode, slotIdx, posterUrl)
+    fadeVolume(film, 0.01, 1, 280)
+    onFilmChange(true, slotIdx, posterUrl)
     playFilm(film)
   }
 
-  const leave = useCallback((resumeMusic = true) => {
+  const leave = useCallback(() => {
     watchingRef.current = false
     for (const idx of [0, 1] as const) {
       const el = slotRefs[idx].video.current
@@ -491,16 +459,12 @@ export function Player({
         el.pause()
       }
     }
-    onFilmChange(null)
+    onFilmChange(false)
     if (resumeTrack.current) {
       resumeTrack.current = false
       const track = audio.current!
       cancelFade(track)
       const targetVol = Math.max(0.1, savedTrackVolume.current)
-      if (!resumeMusic) {
-        track.volume = targetVol
-        return
-      }
       const startVol = track.paused ? 0.001 : Math.min(track.volume, targetVol)
       track.volume = startVol
       void track.play().then(() => {
@@ -514,13 +478,6 @@ export function Player({
       })
     }
   }, [audio, slotRefs, onFilmChange])
-
-  useImperativeHandle(ref, () => ({
-    toggleAntigravity: () => builtIn ? leave() : enter('antigravity'),
-    closeAntigravity: (resumeMusic = true) => {
-      if (watchingRef.current && builtIn) leave(resumeMusic)
-    },
-  }))
 
   const toggle = useCallback(() => {
     if (isFilmSliding()) {
@@ -537,7 +494,6 @@ export function Player({
   // Keep the tape reel looping continuously (0831 → 0829 → 0811 → 0831) while Tape
   // mode is open so the viewer is never abruptly ejected.
   const handleEnded = useCallback(() => {
-    if (builtIn) return leave()
     if (films.length > 1) {
       selectFilm(filmIndexRef.current + 1, 1)
     } else {
@@ -548,7 +504,7 @@ export function Player({
       paintPlayhead(0, durationRef.current, true)
       playFilm(film)
     }
-  }, [builtIn, leave, selectFilm, getActiveVideo, playFilm, paintPlayhead])
+  }, [selectFilm, getActiveVideo, playFilm, paintPlayhead])
 
   useEffect(() => {
     if (!watching) return
@@ -557,7 +513,7 @@ export function Player({
       else if (event.code === 'Space' && event.target === document.body) {
         event.preventDefault()
         toggle()
-      } else if (canSwitch && !(event.target instanceof HTMLInputElement)) {
+      } else if (multiple && !(event.target instanceof HTMLInputElement)) {
         if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
           event.preventDefault()
           stepFilm(1)
@@ -569,13 +525,13 @@ export function Player({
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [watching, canSwitch, leave, toggle, stepFilm])
+  }, [watching, multiple, leave, toggle, stepFilm])
 
   useEffect(() => {
     // Chromium can consume the first click after a fast swipe even though
     // both pointer events reach the control. Handle just that tap on release.
     const shell = stageRef.current?.parentElement
-    if (!shell || !canSwitch) return
+    if (!shell || !multiple) return
     const events = new AbortController()
     const options = { capture: true, signal: events.signal }
     let tap: PointerEvent | null = null
@@ -602,7 +558,7 @@ export function Player({
       }
     }, options)
     return () => events.abort()
-  }, [stageRef, canSwitch])
+  }, [stageRef, multiple])
 
   useEffect(() => {
     return () => {
@@ -618,12 +574,11 @@ export function Player({
     <>
       <div
         ref={stageRef}
-        id="projection"
         className="projection-stage"
         aria-hidden={!watching}
         onClick={() => { if (!swiped.current) toggle() }}
         onPointerDown={e => {
-          if (e.pointerType === 'touch' && canSwitch) {
+          if (e.pointerType === 'touch' && multiple) {
             swipeStart.current = { x: e.clientX, y: e.clientY }
           }
         }}
@@ -631,7 +586,7 @@ export function Player({
         onPointerUp={e => {
           const start = swipeStart.current
           swipeStart.current = null
-          if (!start || !canSwitch) return
+          if (!start || !multiple) return
           const dx = e.clientX - start.x
           const dy = e.clientY - start.y
           const portrait = matchMedia('(max-aspect-ratio: 1/1)').matches
@@ -669,7 +624,7 @@ export function Player({
               playsInline
               preload="none"
               disablePictureInPicture
-              aria-label={slotIdx === activeSlot ? (builtIn ? antigravity : currentFilm).description : undefined}
+              aria-label={slotIdx === activeSlot ? currentFilm.description : undefined}
               onEnded={() => { if (watchingRef.current && slotIdx === activeSlotRef.current) handleEnded() }}
               onLoadedMetadata={e => {
                 if (slotIdx === activeSlotRef.current && Number.isFinite(e.currentTarget.duration) && e.currentTarget.duration > 0) {
@@ -699,12 +654,8 @@ export function Player({
         ))}
       </div>
       <footer className="flex items-center justify-between">
-        <Soundtrack
-          audio={audio}
-          onHoverChange={onCoverHover}
-          onSeek={() => { if (watchingRef.current && builtIn) leave() }}
-        />
-        {tapeOpen && (
+        <Soundtrack audio={audio} onHoverChange={onCoverHover} />
+        {watching && (
           <div className="transport flex items-center">
             <button
               type="button"
@@ -798,12 +749,12 @@ export function Player({
           className="film flex items-center"
           onPointerEnter={onPreloadFilms}
           onFocus={onPreloadFilms}
-          onClick={() => (tapeOpen ? leave() : enter('tape'))}
-          aria-label={tapeOpen ? 'Close tape' : `Tape — ${currentFilm.title}, ${Math.round(currentFilm.duration)} seconds`}
+          onClick={watching ? leave : enter}
+          aria-label={watching ? 'Close tape' : `Tape — ${currentFilm.title}, ${Math.round(currentFilm.duration)} seconds`}
         >
           <span className="caption text-right">
-            <b>{tapeOpen ? 'Close tape' : 'Tape'}</b>
-            {!tapeOpen && (
+            <b>{watching ? 'Close tape' : 'Tape'}</b>
+            {!watching && (
               <span className="timestamp">
                 {multiple
                   ? <>{currentFilm.title} <span>{filmIndex + 1}/{films.length}</span></>
@@ -811,7 +762,7 @@ export function Player({
               </span>
             )}
           </span>
-          {tapeOpen ? (
+          {watching ? (
             <svg width="31" height="31" viewBox="0 0 32 32" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
               <path d="m4 4 24 24M4 28 28 4" />
             </svg>
